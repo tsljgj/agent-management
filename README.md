@@ -129,7 +129,7 @@ redline tokens --publish tsljgj/tsljgj          # 用 gh 把摘要提交到 GitH
 
 ## Claude 5h 一键开始
 
-Claude 的 5h 窗口从第一次请求才开始计时。账号已登录、5h 显示 `idle`、周额度没用完时，5h 进度条下方的 `idle` 旁有一个 **▶**；终端里对应 `redline start <name>`。
+Claude 的 5h 窗口从第一次请求才开始计时。账号已登录、5h 显示 `idle`、周额度没用完时，5h 进度条下方的 `idle` 旁有一个 **▶ 开始** 按钮；终端里对应 `redline start <name>`。
 
 它用本机安装的 Claude Code，以这个账号的订阅登录（`CLAUDE_CONFIG_DIR` 指向它的登录目录，默认账号不设）在一个临时空目录里跑一次 `claude -p "hi" --model haiku`：不带任何工具、设置、hooks、插件、MCP 和 skills，也不保存会话。子进程不继承 `ANTHROPIC_API_KEY` 等 API key 或 token（只有订阅用量才会开始 5h 计时），也不用 `--bare`（它不认 OAuth 登录）。请求最多等 90 秒，期间持有这个登录目录的锁；同一个登录同时只跑一个。结束后重查用量，出现 5h 重置时间才算成功，提示 `5h 计时已开始` 和倒计时；失败时显示简短原因，比如周额度已用完时 CLI 给出的提示。
 
