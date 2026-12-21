@@ -445,8 +445,10 @@ def fetch_usage(account: Account, refresh_tokens: bool = False) -> Usage:
         # its email and plan, instead of a login prompt.
         if str(e) == NO_CLAUDE_CODE or _cached_free(account):
             email, _ = _cached_identity(account)
-            return Usage(account=account.name, provider="claude", ok=False, email=email, plan="free",
-                         error=NO_CLAUDE_CODE)
+            u = Usage(account=account.name, provider="claude", ok=False, email=email, plan="free",
+                      error=NO_CLAUDE_CODE)
+            u._plan_from_cache = True  # not a live reading: never recorded as "seen Free" (planlog)
+            return u
         raise
 
 
@@ -536,6 +538,7 @@ def _refused_why(account: Account, creds: Creds, key: str) -> Usage | None:
         return None
     hit = _profiles.get(key)
     _profiles[key] = (time.time(), prof, hit[2] if hit else ())
+    _live[key] = bool((prof.get("organization") or {}).get("organization_type"))
     if (prof.get("organization") or {}).get("organization_type") == "claude_free":
         return _unfetched(account, creds, key, NO_CLAUDE_CODE, usage_ok=False)
     return _unfetched(account, creds, key, REFUSED)
@@ -621,6 +624,15 @@ def org_uuid(account: Account) -> str | None:
 PROFILE_TTL = 30 * 60
 SIGNAL_MIN = 5 * 60  # a usage answer that contradicts the plan re-reads it, at most this often
 _profiles: dict[str, tuple[float, dict, tuple]] = {}  # login -> (fetched, profile, plan_hint when read)
+# login -> did the last _profile() give a profile read within PROFILE_TTL (not a stale copy after an error)
+_live: dict[str, bool] = {}
+
+
+def plan_live(account: Account) -> bool:
+    """The plan of the last fetch for this login came from a profile read just now (or within
+    PROFILE_TTL), not from Claude Code's local cache or an old copy kept after an error."""
+    creds = load_creds(account)
+    return bool(creds) and _live.get(_profile_key(account, creds), False)
 
 
 def expire_profiles() -> None:
@@ -660,11 +672,14 @@ def _profile(key: str, token: str, force: bool = False, hint: tuple = (), usage_
     age = time.time() - hit[0] if hit else 0.0
     if (hit and not force and age < PROFILE_TTL and hit[2] == hint
             and not (age >= SIGNAL_MIN and plan_signal(hit[1], usage_ok))):
+        _live[key] = bool((hit[1].get("organization") or {}).get("organization_type"))
         return hit[1]
     try:
         prof = request_json("GET", PROFILE_URL, headers=_headers(token)) or {}
     except ProviderError:
+        _live[key] = False  # an old copy, or nothing: not a reading of the plan now
         return hit[1] if hit else {}
+    _live[key] = bool((prof.get("organization") or {}).get("organization_type"))
     from ..applog import log
 
     if hit is None:

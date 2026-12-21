@@ -411,3 +411,44 @@ def test_seen_on_the_21st_an_account_ending_on_the_24th_has_3_days_left(run_cons
   assert.ok(renewTime(guess) > renewTime(billed));
 })();
 """)
+
+
+def test_a_subscription_redline_saw_begin_dates_the_renewal_and_wins_over_an_older_date_you_set(run_console_js):  # noqa: F811
+    run_console_js(r"""
+(() => {
+  const local = n => { const d = new Date(); d.setHours(14, 0, 0, 0); d.setDate(d.getDate() + n); return d; };
+  const monthAgo = n => { const d = local(n); d.setMonth(d.getMonth() - 1); return d; };
+  const iso = d => d.toISOString();
+  const cl = changes => ({...usage("k"), provider: "claude", plan: "max 20x", ...changes});
+  DATA = {now: 1, usages: [], meta: {accounts: {}}};
+  // redline saw it Free, then paid two minutes later, a month ago less 3 days: renews in 3 days, a real count
+  const to = monthAgo(3), from = new Date(to.getTime() - 120e3);
+  const seen = cl({renews_at: iso(to), renews_kind: "detected", extra: {sub_seen: {from: iso(from), to: iso(to), plan: "max 20x"}}});
+  let r = renewOf(seen);
+  assert.ok(!r.est && !r.weak && !r.from);
+  assert.match(renewTag(seen), /\$200<\/span> 3d</);
+  assert.match(renewSource(seen, r), /订阅开始于 约 .*redline 最后一次看到它是 Free、第一次看到它是付费/);
+  // redline was off in between (2 days): a range, said as one
+  const wide = cl({renews_at: iso(to), renews_kind: "detected", extra: {sub_seen: {from: iso(monthAgo(1)), to: iso(to), plan: "max 20x"}}});
+  r = renewOf(wide);
+  assert.ok(r.est && r.from);
+  assert.match(renewTag(wide), /\$200<\/span> ~1-3d</);
+  assert.match(details(wide), /之间（估算）/);
+  // switched tier since: the day may have moved, so it is an estimate
+  const tier = cl({renews_at: iso(to), renews_kind: "detected", extra: {sub_seen: {from: iso(from), to: iso(to), plan: "pro",
+    tier_change: {from: iso(local(-1)), to: iso(local(-1)), was: "pro", now: "max 20x"}}}});
+  assert.ok(renewOf(tier).est);
+  assert.match(renewTag(tier), /~3d/); assert.match(renewSource(tier, renewOf(tier)), /换档会不会改账单日不清楚/);
+  // a date you set before redline saw the new subscription begin: the newer start wins
+  DATA.meta.accounts["claude:k"] = {renews: "2099-01-01", renews_set: iso(new Date(from.getTime() - 864e5))};
+  assert.ok(!renewOf(seen).set && renewOf(seen).superseded);
+  assert.match(renewSource(seen, renewOf(seen)), /比你之前手填的日期新/);
+  // ...a date you set after it, or one with no record of when (older versions), is kept only without a newer start
+  DATA.meta.accounts["claude:k"] = {renews: "2099-01-01", renews_set: iso(new Date())};
+  assert.ok(renewOf(seen).set);
+  // claude.ai billing beats everything
+  const billed = {...seen, renews_at: iso(local(5)), renews_kind: "billing"};
+  assert.equal(renewOf(billed).src, "billing");
+  assert.match(renewTag(billed), /5d/);
+})();
+""")

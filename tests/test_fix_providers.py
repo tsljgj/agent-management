@@ -781,3 +781,55 @@ def test_claude_100_is_99_until_claude_code_was_refused_in_that_window(home, mon
     # an ordinary API error is no refusal for a used-up limit
     log.write_text(_refusal_line(time.time() - 60, "API Error: 529 overloaded") + "\n")
     assert [w.used_percent for w in fetch_usage(acct).windows][0] == claude.AT_CAP
+
+
+def test_a_subscription_is_dated_by_the_polls_that_saw_free_then_paid(home, monkeypatch):
+    from redline import planlog
+
+    planlog.reset()
+    acct = Account("c", "claude", str(make_claude(home / "c")))
+    clock = [time.time()]
+    monkeypatch.setattr(planlog, "_now", lambda: clock[0])
+    free = {"organization_type": "claude_free", "rate_limit_tier": "default_claude_ai"}
+    max20 = {"organization_type": "claude_max", "rate_limit_tier": "default_claude_max_20x"}
+    _plan_profile(monkeypatch, free)
+    claude._profiles.clear()
+    u = fetch_usage(acct)
+    assert u.plan == "free" and "sub_seen" not in u.extra
+    # a read that fails (network): an old copy is no reading of the plan, so it is not "seen Free"
+    clock[0] += 3600
+    claude._profiles.clear(); claude._live.clear()
+    _plan_profile(monkeypatch, None)
+    fetch_usage(acct)
+    # paid two minutes after the last live Free
+    clock[0] += 120
+    claude._profiles.clear()
+    _plan_profile(monkeypatch, max20)
+    u = fetch_usage(acct)
+    assert u.plan == "max 20x" and u.renews_kind == "detected"
+    seen = u.extra["sub_seen"]
+    assert seen["plan"] == "max 20x"
+    from datetime import datetime
+    width = datetime.fromisoformat(seen["to"]) - datetime.fromisoformat(seen["from"])
+    assert width.total_seconds() == 3600 + 120   # from the last live Free (not the failed read) to the first paid
+    # kept on disk: a restart still knows it
+    planlog.reset()
+    assert planlog.subscription(load_identity_key(acct))["to"] == seen["to"]
+
+
+def test_only_live_plan_readings_count_and_a_tier_change_is_noted(home, monkeypatch):
+    from redline import planlog
+
+    planlog.reset()
+    planlog.observe("k", "free", now=100.0)
+    planlog.observe("k", "pro", now=200.0)
+    assert planlog.subscription("k") == {"from": "1970-01-01T00:01:40+00:00", "to": "1970-01-01T00:03:20+00:00", "plan": "pro"}
+    planlog.observe("k", "max 20x", now=900.0)
+    assert planlog.subscription("k")["tier_change"]["now"] == "max 20x"
+    planlog.observe("k", "max", now=950.0)   # the same plan without its tier: no change
+    assert planlog.subscription("k")["tier_change"]["was"] == "pro"
+    planlog.observe("k", "free", now=1000.0)  # lapsed: that subscription is over
+    assert planlog.subscription("k") is None
+    assert planlog.subscription("never") is None
+    planlog.observe("p", "max 20x", now=1.0)  # paid from the first look: nothing to date it by
+    assert planlog.subscription("p") is None

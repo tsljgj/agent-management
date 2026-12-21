@@ -50,8 +50,9 @@ class Usage:
     fetched_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     stale: bool = False  # windows are from an earlier successful fetch (this one failed)
     renews_at: str | None = None  # ISO date the subscription is paid until (renews or ends then)
-    renews_kind: str | None = None  # "end": renews_at is the end of the paid period; "start": it's when
-    #                                the subscription began (the console rolls it forward by months)
+    renews_kind: str | None = None  # "end": renews_at is the end of the paid period (as reported);
+    #   "billing": the same, read from claude.ai billing; "detected": the first poll that saw the plan paid
+    #   after Free (extra["sub_seen"] has the range); "start": when the subscription was first created
     rate: dict | None = None  # how fast the account is being used right now (see monitor.usage_rate)
     # Stable, hashed login identity for matching cached Codex quota to its owner.
     # Access tokens rotate and are deliberately not used as this key.

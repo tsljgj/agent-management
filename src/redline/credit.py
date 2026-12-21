@@ -372,5 +372,5 @@ def attach(u: Usage) -> Usage:
         except Exception:
             sub = None
         if sub:
-            u.renews_at, u.renews_kind = sub["ends_at"], "end"
+            u.renews_at, u.renews_kind = sub["ends_at"], "billing"
     return u

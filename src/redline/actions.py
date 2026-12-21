@@ -134,6 +134,7 @@ def account_details() -> dict[str, dict]:
             "default": is_active(a, state) or (not state.get(a.provider, {}).get("home") and is_slot(a.provider, a.home_path)),
             "projects": projects,
             "renews": a.renews,
+            "renews_set": a.renews_set,
             "shared_quota_with": peers.get(a.key, []),
         }
     try:  # Gemini logins are not accounts; only the date you set for one is kept
@@ -408,6 +409,8 @@ def _renew_value(value: str) -> str:
 @_edits_config
 def set_renews(name: str, value: str, provider: str | None = None) -> str:
     """Remember when this subscription renews/ends (a date, or a date and a time)."""
+    from datetime import datetime, timezone
+
     value = (value or "").strip()
     clear = value in ("", "-", "none", "auto")
     if name.startswith("gemini:"):
@@ -428,10 +431,11 @@ def set_renews(name: str, value: str, provider: str | None = None) -> str:
     except KeyError as e:
         raise ActionError(e.args[0]) from None
     if clear:
-        acct.renews = ""
+        acct.renews = acct.renews_set = ""
         save_accounts(accounts)
         return f"{acct.name}: renewal date back to what {acct.provider} reports"
     acct.renews = _renew_value(value)
+    acct.renews_set = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     save_accounts(accounts)
     return f"{acct.name}: renews {acct.renews}"
 
