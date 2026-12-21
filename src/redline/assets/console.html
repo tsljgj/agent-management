@@ -187,12 +187,13 @@ main::-webkit-scrollbar{width:4px}main::-webkit-scrollbar-thumb{background:var(-
 /* meter: label · bar · % on one line, "↻ time to reset" right under its own bar */
 /* one label width for 5h / 7d / 30d, so the bars start in line; only a long name (primary) widens it */
 .m{display:grid;grid-template-columns:22px 1fr 40px;align-items:center;gap:4px 8px}
-/* a model's own weekly limit (Fable) inside the 7d bar: its usage a violet band under the week's
-   fill, its cap a tick that turns red when the model is used up; its % after the reset time */
-.bar .mb{position:absolute;left:0;bottom:-2px;height:2px;background:#b18cff;text-decoration:none}
-.bar .mc{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:#b18cff;opacity:.8}
-.bar .mb.full,.bar .mc.full{background:var(--red);opacity:1}
-.m .t .mt{font-style:normal;margin-left:8px;color:#b18cff}.m .t .mt.hi{color:var(--warn)}.m .t .mt.full{color:var(--red);font-weight:600}
+/* a model's own weekly limit (Fable) inside the 7d bar. Seen on every colour the bar can take
+   (green, amber, red, the empty track, MAX): white with a dark edge, never a hue of its own. Its cap
+   is a tick across the bar; its usage a line just under the bar, red once the model is used up. */
+.bar .mb{position:absolute;left:0;bottom:-3px;height:2px;background:#fff;box-shadow:0 0 0 1px #030507;text-decoration:none}
+.bar .mc{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 0 1px #030507}
+.bar .mb.full{background:var(--red)}
+.m .t .mt{font-style:normal;margin-left:8px;color:var(--fg)}.m .t .mt.hi{color:var(--warn)}.m .t .mt.full{color:var(--red);font-weight:600}
 .m.alt{grid-template-columns:auto 1fr 40px}
 .m .t{grid-column:2/4;color:var(--dim);font-size:10.5px;white-space:nowrap;line-height:1}
 .m .t.urgent{color:var(--acc)}
@@ -670,12 +671,18 @@ function renewOf(u) {
   const info = infoOf(u);
   if (info.renews) { const d = setDate(info.renews); return isNaN(d) ? null : {at: rollForward(d), est: false, set: true}; }
   if (!u.renews_at || isFree(u)) return null;   // a Free plan renews nothing (an old paid-until would roll on)
-  const a = new Date(u.renews_at);
+  // a date with no time ("2026-12-24", from a billing page) is that day here, not midnight in London
+  const a = /^\d{4}-\d{2}-\d{2}$/.test(u.renews_at) ? setDate(u.renews_at) : new Date(u.renews_at);
   if (isNaN(a)) return null;
   if (u.renews_kind === "end" && a.getTime() > Date.now()) return {at: a, est: false};
-  return {at: rollForward(a), est: true};
+  // Rolled forward by months. From a real period end (Codex) that is a fair guess. From the day a
+  // Claude subscription began it is not: an upgrade, a lapse or a new subscription moves the billing
+  // day but not that date (an account billed on the 24th that began on a 21st read "0 days" on the
+  // 21st). Such a guess ("weak") is never shown as a count of days.
+  return {at: rollForward(a), est: true, weak: u.renews_kind === "start"};
 }
-const renewTime = u => { const r = renewOf(u); return r && r.at ? r.at.getTime() : Infinity; };
+// soonest first; a guess from a Claude subscription's start goes after every known date
+const renewTime = u => { const r = renewOf(u); return r && r.at ? r.at.getTime() + (r.weak ? 1e15 : 0) : Infinity; };
 // the exact moment, to the second, in local time with its zone: 2026-12-28 14:03:22 GMT+8
 const exactTime = d => d.toLocaleString(undefined, {year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit",
   minute: "2-digit", second: "2-digit", hour12: false, timeZoneName: "short"});
@@ -713,6 +720,8 @@ function renewTag(u) {
   const cost = price ? `<span class="pr${price.known ? "" : " unk"}">${esc(price.text)}</span>` : "";
   if (!r) return isFree(u) || !u.plan || identityMismatch(u) ? ""   // FREE takes the slot, or nothing is known
     : `<div class="sub far" title="${esc((price ? price.tip + " · " : "") + "到期时刻未知 · 展开后点 ✎ 填写")}">${cost} ?</div>`;
+  if (r.weak) return `<div class="sub far" title="${esc((price ? price.tip + " · " : "")
+    + `到期未知：按订阅开始的时刻每月推算是 ${exactTime(r.at)}，但升级、重新订阅后账单日会变，这个推算不可靠 · 展开后点 ✎ 填写真实日期`)}">${cost} ?</div>`;
   const d = Math.max(0, p.days);
   const tip = `${price ? price.tip + " · " : ""}到期 ${exactTime(r.at)}（${renewSource(u, r)}）`;
   // An estimate is only the monthly renewal of a running subscription: worth knowing, not alarming.
@@ -1017,9 +1026,10 @@ function planDetail(u) {
 function renewDetail(u) {
   const r = renewOf(u), p = renewParts(r);
   const value = !r || !r.at ? (isFree(u) ? "没有订阅" : "未知 · 点 ✎ 填写（日期，或日期加时刻）")
+    : r.weak ? `未知 · 按订阅开始的时刻推算是 ${exactTime(r.at)}，不可靠 · 点 ✎ 填写`
     : `${exactTime(r.at)}${r.est ? "（估算）" : ""} · ${p.days <= 0 ? "今天" : "还有 " + p.days + " 天"}`;
   const cls = r && !r.est && p.cls ? "warn" : "";
-  return `<div class="wide"><span>${r && r.est ? "到期（估算）" : "到期"}</span><div class="prj">`
+  return `<div class="wide"><span>${r && r.est && !r.weak ? "到期（估算）" : "到期"}</span><div class="prj">`
     + `<b class="${cls}" data-renew="1" title="${esc(renewSource(u, r) || "")}">${esc(value)}</b>`
     + `<button data-act="renew" title="设置真实的到期时刻：日期，或日期加时刻">✎</button></div></div>`;
 }
@@ -1184,11 +1194,12 @@ function render() {
 function planRow(u) {
   const r = renewOf(u), p = renewParts(r), gone = p.days != null && p.days <= 0;
   const free = !r && !identityMismatch(u) && isFree(u), price = priceOf(u);
-  const tip = free ? "free plan: no subscription" : r ? `${exactTime(r.at)} · ${renewSource(u, r)}` : "not reported · ✎ to set it";
+  const tip = free ? "free plan: no subscription" : r && r.weak ? `未知：按订阅开始推算是 ${exactTime(r.at)}，不可靠 · ✎ 填写`
+    : r ? `${exactTime(r.at)} · ${renewSource(u, r)}` : "not reported · ✎ to set it";
   return `<div class="pl ${r ? "" : "unk"}" data-prov="${esc(u.provider)}" data-name="${esc(u.account)}" title="open in ${esc(u.provider)}">`
     + `<b>${esc(u.account)}</b><em title="${esc(price ? price.tip : u.plan || "")}">${esc(identityMismatch(u) ? "登录账号不符" : price ? price.text : u.plan || "")}</em>`
-    + `<span class="dt ${gone ? "gone" : p.cls}" title="${esc(tip)}">${free ? "–" : esc(p.date)}</span>`
-    + `<span class="dl ${gone ? "gone" : p.cls}">${esc(p.left)}</span>`
+    + `<span class="dt ${r && r.weak ? "" : gone ? "gone" : p.cls}" title="${esc(tip)}">${free ? "–" : r && r.weak ? "? 未知" : esc(p.date)}</span>`
+    + `<span class="dl ${r && r.weak ? "" : gone ? "gone" : p.cls}">${r && r.weak ? "" : esc(p.left)}</span>`
     + `<button data-act="renew" title="set the real renewal/end date">✎</button></div>`;
 }
 const PLAN_GROUPS = [["claude", "CLAUDE"], ["codex", "CODEX"], ["gemini", "GEMINI"]];
@@ -1202,7 +1213,7 @@ function renderPlans(us) {
     : groups.map(([title, list]) => `<div class="plh">${title}<span>${list.length}</span></div>`
         + list.map(planRow).join("")).join("")
       + `<div class="plnote">每月合计 $${+sum.toFixed(2)}${unknown ? `（另有 ${unknown} 个金额未知）` : ""}，按各套餐的公开标价。<br>`
-      + `~ = 估算：Claude 只报告订阅开始的时刻，按每月同一天续费推算；Gemini 不报告到期时间。<br>`
+      + `Claude 只报告订阅开始的时刻；升级或重新订阅后账单日会变，所以按它推算的日期不当真，显示“? 未知”，连过 Console 的会读 claude.ai 账单里的真实时刻。~ = Codex 按上次报告的到期每月推算。Gemini 不报告到期时间。<br>`
       + `✎ 或 <code>renew &lt;name&gt; YYYY-MM-DD [HH:MM]</code> 设置真实时刻（<code>renew &lt;name&gt; -</code> 恢复自动）。</div>`;
   if (typeof fitHeight === "function") requestAnimationFrame(fitHeight);
 }

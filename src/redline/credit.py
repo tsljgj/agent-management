@@ -293,23 +293,37 @@ _subs: dict[str, tuple[float, str, dict | None]] = {}  # identity_key -> (read a
 _sub_logged: set[str] = set()
 
 
-def parse_subscription(doc) -> dict | None:
-    """{"ends_at": ISO, "renews": bool | None} from a subscription document, None if it has no end."""
+def parse_subscription(doc, now: datetime | None = None) -> dict | None:
+    """{"ends_at", "field", "renews"} from a subscription document, None if it has no end still to come.
+
+    A date with no time ("2026-12-24") stays a date: the console reads it as that day where the user
+    is (as midnight UTC it would be the 23rd in America). A date already past is not the end of the
+    current period (a stale or a different field), so it is passed over.
+    """
     if not isinstance(doc, dict):
         return None
+    now = now or datetime.now(timezone.utc)
     parts = [doc] + [v for k, v in doc.items() if isinstance(v, dict) and k in ("subscription", "billing", "plan")]
     for part in parts:
         for k in _END_KEYS:
             v = part.get(k)
-            d = None
-            if isinstance(v, str) and v:
-                d = parse_iso(v if "T" in v or " " in v else v + "T00:00:00Z")
+            out = None
+            if isinstance(v, str) and len(v) == 10 and v[4] == "-" and v[7] == "-":
+                try:
+                    day = datetime.strptime(v, "%Y-%m-%d").date()
+                except ValueError:
+                    day = None
+                if day is not None and day >= now.date():
+                    out = v
+            elif isinstance(v, str) and v:
+                d = parse_iso(v)
+                out = d.isoformat() if d is not None and d > now else None
             elif _number(v) and v > 0:
                 d = datetime.fromtimestamp(v / 1000 if v > 1e11 else v, timezone.utc)
-            if d is not None:
+                out = d.isoformat() if d > now else None
+            if out is not None:
                 cancel = part.get("cancel_at_period_end")
-                return {"ends_at": d.isoformat(), "field": k,
-                        "renews": (not cancel) if isinstance(cancel, bool) else None}
+                return {"ends_at": out, "field": k, "renews": (not cancel) if isinstance(cancel, bool) else None}
     return None
 
 
@@ -331,7 +345,7 @@ def fetch_subscription(identity_key: str | None, now: float | None = None) -> di
         if identity_key not in _sub_logged:
             _sub_logged.add(identity_key)
             keys = sorted(doc) if isinstance(doc, dict) else type(doc).__name__
-            _log(f"claude subscription fields: {keys}"[:600])
+            _log(f"claude subscription fields: {keys}; end from: {out['field'] if out else 'none'}"[:600])
     except HTTPStatusError as e:
         if identity_key not in _sub_logged:
             _sub_logged.add(identity_key)

@@ -473,12 +473,11 @@ def test_last_days_of_a_subscription_show_on_the_main_page(run_console_js):
   const free = ends("free", 3, {plan: "free"});
   assert.equal(renewOf(free), null);
   assert.doesNotMatch(row(free, null), /class="sub/);
-  // Claude's monthly estimate says so
+  // a guess from a Claude subscription's start is no count of days: "?" (the guess is in the tip)
   const claude = {...usage("claude", {plan: "max 20x", renews_at: addMonths(new Date(day(5)), -1).toISOString(),
     renews_kind: "start"}), provider: "claude"};
-  const est = renewParts(renewOf(claude)).days;
-  assert.ok(est <= 7);
-  assert.match(row(claude, null), new RegExp(`title="[^"]*估算：Claude 只报告订阅开始的时刻[^"]*"><span class="pr">\\$200</span> ~${est}d<`));
+  assert.ok(renewOf(claude).weak);
+  assert.match(row(claude, null), /title="[^"]*这个推算不可靠[^"]*"><span class="pr">\$200<\/span> \?</);
   assert.match(row(ends("set", 30), null), /title="[^"]*你设置的[^"]*"><span class="pr">\$20<\/span> 2d</);
 })();
 """)

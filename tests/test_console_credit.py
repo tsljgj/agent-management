@@ -480,8 +480,13 @@ def test_console_button_asks_the_server_to_connect(run_console_js):  # noqa: F81
 
 
 def test_subscription_period_end_is_read_when_the_session_can(monkeypatch):
-    assert credit.parse_subscription({"status": "active", "next_charge_date": "2027-01-05"})["ends_at"].startswith("2027-01-05T00:00")
-    assert credit.parse_subscription({"current_period_end": 1798000000, "cancel_at_period_end": True}) == {
+    at21 = datetime(2026, 12, 21, 15, 0, tzinfo=timezone.utc)
+    # a date with no time stays that day (read where the user is); a past one is not this period's end
+    assert credit.parse_subscription({"next_charge_date": "2026-12-24"}, now=at21)["ends_at"] == "2026-12-24"
+    assert credit.parse_subscription({"current_period_end": "2026-11-24T10:00:00Z", "next_charge_date": "2026-12-24"},
+                                     now=at21) == {"ends_at": "2026-12-24", "field": "next_charge_date", "renews": None}
+    assert credit.parse_subscription({"next_charge_date": "2026-12-20"}, now=at21) is None
+    assert credit.parse_subscription({"current_period_end": 1798000000, "cancel_at_period_end": True}, now=at21) == {
         "ends_at": "2026-12-23T04:26:40+00:00", "field": "current_period_end", "renews": False}
     assert credit.parse_subscription({"status": "active"}) is None and credit.parse_subscription([]) is None
     credit._subs.clear()

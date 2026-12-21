@@ -355,7 +355,7 @@ def test_no_subscription_is_shown_as_such_not_as_a_login(run_console_js):  # noq
 def test_the_end_of_a_subscription_is_shown_to_the_second_and_an_estimate_says_so(run_console_js):  # noqa: F811
     run_console_js(r"""
 (() => {
-  const at = new Date(Date.now() + 5 * 864e5 + 3723e3);
+  const at = new Date(); at.setHours(12, 2, 3, 0); at.setDate(at.getDate() + 5);   // noon in 5 days, whatever the hour now
   const cx = {...usage("c"), provider: "codex", plan: "plus", renews_at: at.toISOString(), renews_kind: "end"};
   DATA = {now: 1, usages: [cx], meta: {accounts: {}}};
   let det = details(cx);
@@ -364,12 +364,11 @@ def test_the_end_of_a_subscription_is_shown_to_the_second_and_an_estimate_says_s
   assert.match(exactTime(at), /:\d\d:\d\d/);
   assert.match(det, /Codex 报告/);
   assert.match(renewTag(cx), /<span class="pr">\$20<\/span> 5d/);
-  // Claude only says when it began: rolled forward, and called an estimate
+  // Claude only says when it began: rolled forward that is a guess, said as such, never a day count
   const cl = {...usage("k"), provider: "claude", plan: "max 5x", renews_at: "2025-03-12T09:00:00+00:00", renews_kind: "start"};
   det = details(cl);
-  assert.match(det, /<span>到期（估算）<\/span>/); assert.match(det, /（估算）/);
-  assert.match(det, /估算：Claude 只报告订阅开始的时刻/);
-  assert.match(renewTag(cl), /\$100<\/span> ~\d+d/);
+  assert.match(det, /<span>到期<\/span>/); assert.match(det, /未知 · 按订阅开始的时刻推算是 .*，不可靠/);
+  assert.match(renewTag(cl), /\$100<\/span> \?<\/div>/);
   // a time you set wins, to the minute
   DATA.meta.accounts["claude:k"] = {renews: "2099-01-02T14:03:00"};
   assert.match(details(cl), /你设置的/);
@@ -377,5 +376,38 @@ def test_the_end_of_a_subscription_is_shown_to_the_second_and_an_estimate_says_s
   // a plan whose tier can't be told apart says so
   assert.equal(priceOf({...cl, plan: "max"}).text, "$?");
   assert.equal(priceOf({...cl, plan: "max 20x"}).text, "$200");
+})();
+""")
+
+
+def test_seen_on_the_21st_an_account_ending_on_the_24th_has_3_days_left(run_console_js):  # noqa: F811
+    run_console_js(r"""
+(() => {
+  // local dates relative to today, as on the user's machine: "today" is the 21st, the end the 24th
+  const local = n => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + n); return d; };
+  const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const cl = changes => ({...usage("k"), provider: "claude", plan: "max 20x", ...changes});
+  DATA = {now: 1, usages: [], meta: {accounts: {}}};
+  // the subscription began on a 21st, but it is billed on the 24th now (an upgrade moved the day):
+  // the old way rolled the 21st forward and said "0 days"; that guess is no longer shown as days
+  const began = new Date(local(0)); began.setMonth(began.getMonth() - 2); began.setHours(15, 0, 0, 0);
+  const guess = cl({renews_at: began.toISOString(), renews_kind: "start"});
+  assert.ok(renewOf(guess).weak);
+  assert.doesNotMatch(renewTag(guess), /0d|~/);
+  assert.match(renewTag(guess), /\$200<\/span> \?/);
+  // the billing page's own date (a date with no time) is that day here: 3 days, not 2 or 0
+  const billed = cl({renews_at: ymd(local(3)), renews_kind: "end"});
+  assert.equal(renewParts(renewOf(billed)).days, 3);
+  assert.match(renewTag(billed), /\$200<\/span> 3d</);
+  // a time from the API on the 24th, and a date you set for the 24th: 3 days too
+  const exact = cl({renews_at: new Date(local(3).getTime() + 14 * 3600e3).toISOString(), renews_kind: "end"});
+  assert.equal(renewParts(renewOf(exact)).days, 3);
+  DATA.meta.accounts["claude:k"] = {renews: ymd(local(3))};
+  assert.equal(renewParts(renewOf(guess)).days, 3);
+  assert.match(renewTag(guess), /3d</);
+  // in Plans a guess reads "? 未知" and sorts after every known date
+  DATA.meta.accounts = {};
+  assert.match(planRow(guess), /"dt "[^>]*>\? 未知</);
+  assert.ok(renewTime(guess) > renewTime(billed));
 })();
 """)
