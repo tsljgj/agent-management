@@ -502,7 +502,7 @@ def test_subscription_period_end_is_read_when_the_session_can(monkeypatch):
     monkeypatch.setattr(credit, "request_json", fake)
     u = credit.attach(Usage("w", "claude", True, plan="max 20x", identity_key=IDENTITY,
                             renews_at="2026-09-14T19:22:50+00:00", renews_kind="start"))
-    assert (u.renews_at, u.renews_kind) == ("2027-01-05T14:03:22+00:00", "end")
+    assert (u.renews_at, u.renews_kind) == ("2027-01-05T14:03:22+00:00", "billing")
     assert any(CLAUDE_ORG in x for x in urls)
 
 

@@ -58,6 +58,8 @@ class Account:
     auto_name: bool | None = None
     # A renewal day the user typed ("YYYY-MM-DD"); overrides what the provider reports.
     renews: str = ""
+    # When it was typed (ISO, UTC): a subscription redline sees begin after that replaces it.
+    renews_set: str = ""
 
     @property
     def key(self) -> str:

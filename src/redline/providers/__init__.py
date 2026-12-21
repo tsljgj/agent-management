@@ -148,6 +148,8 @@ def fetch_usage(account: Account, refresh_tokens: bool = False) -> Usage:
     if account.provider == "claude" and u.ok:
         _mark_used_up(account, u)
     current = load_identity_key(account)
+    if account.provider == "claude" and current and current == before:
+        _note_plan(effective, current, u)
     changed = before != current
     if account.provider == "claude":
         # Claude's email comes from the dir after the fetch: if that dir changed hands meanwhile
@@ -182,5 +184,21 @@ def _mark_used_up(account: Account, u: Usage) -> None:
             if at is not None:
                 w.used_percent = 100.0
                 u.extra.setdefault("limit_hit", {})[w.name] = at
+    except Exception:
+        pass
+
+
+def _note_plan(account: Account, key: str, u: Usage) -> None:
+    """Record a live reading of the plan, and date the renewal from the last Free -> paid seen
+    (when nothing better is known: a reported end date stays). Never raises."""
+    try:
+        from .. import planlog
+
+        if u.plan and claude.plan_live(account) and not getattr(u, "_plan_from_cache", False):
+            planlog.observe(key, u.plan)
+        sub = planlog.subscription(key)
+        if sub and u.plan and u.plan != "free" and u.renews_kind != "end":
+            u.renews_at, u.renews_kind = sub["to"], "detected"
+            u.extra["sub_seen"] = sub
     except Exception:
         pass

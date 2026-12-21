@@ -666,19 +666,38 @@ function rollForward(anchor) {
 const isFree = u => typeof u.plan === "string" && u.plan.trim().toLowerCase() === "free";
 // a date you set: "2026-12-28" (that day, 00:00) or "2026-12-28T14:03:00", local time
 const setDate = v => new Date(/T|\s/.test(v) ? v.replace(" ", "T") : v + "T00:00:00");
+/* When the subscription ends, best source first:
+   1. claude.ai billing (read through the Console session): the real end of this period.
+   2. A date you set, unless redline has since seen the subscription begin anew (Free -> paid) after
+      you set it: then that newer start wins over the old date.
+   3. An end the provider reports (Codex).
+   4. The start redline saw for itself (the last poll that read Free, the first that read paid),
+      rolled forward by months: to the minute when redline was running, otherwise a range.
+   5. The month-rolled guesses: from a past reported end (Codex, "~"), or from the day a Claude
+      subscription was first created ("weak": no day count, it can be days off). */
+const SEEN_EXACT = 30 * 60e3, SEEN_USELESS = 25 * 864e5;
 function renewOf(u) {
   if (identityMismatch(u)) return null;
-  const info = infoOf(u);
-  if (info.renews) { const d = setDate(info.renews); return isNaN(d) ? null : {at: rollForward(d), est: false, set: true}; }
-  if (!u.renews_at || isFree(u)) return null;   // a Free plan renews nothing (an old paid-until would roll on)
+  const info = infoOf(u), seen = (u.extra || {}).sub_seen, paid = !isFree(u), now = Date.now();
   // a date with no time ("2026-12-24", from a billing page) is that day here, not midnight in London
-  const a = /^\d{4}-\d{2}-\d{2}$/.test(u.renews_at) ? setDate(u.renews_at) : new Date(u.renews_at);
-  if (isNaN(a)) return null;
-  if (u.renews_kind === "end" && a.getTime() > Date.now()) return {at: a, est: false};
+  const a = !u.renews_at ? null : /^\d{4}-\d{2}-\d{2}$/.test(u.renews_at) ? setDate(u.renews_at) : new Date(u.renews_at);
+  const real = a && !isNaN(a) && a.getTime() > now;
+  if (paid && u.renews_kind === "billing" && real) return {at: a, est: false, src: "billing"};
+  const setAt = info.renews_set ? new Date(info.renews_set) : null;
+  const superseded = !!(seen && seen.to && (!setAt || new Date(seen.to) > setAt));
+  if (info.renews && !superseded) { const d = setDate(info.renews); if (!isNaN(d)) return {at: rollForward(d), est: false, set: true}; }
+  if (!a || isNaN(a) || !paid) return null;   // a Free plan renews nothing (an old paid-until would roll on)
+  if (u.renews_kind === "end" && real) return {at: a, est: false};
+  if (seen && seen.from && seen.to) {
+    const f = new Date(seen.from), t = new Date(seen.to), width = t - f;
+    if (width > SEEN_USELESS) return {at: rollForward(t), est: true, weak: true, seen, superseded};
+    const hi = rollForward(t), lo = width > SEEN_EXACT ? rollForward(f) : null;
+    return {at: hi, from: lo && lo < hi ? lo : null, est: width > SEEN_EXACT || !!seen.tier_change, seen, superseded};
+  }
   // Rolled forward by months. From a real period end (Codex) that is a fair guess. From the day a
-  // Claude subscription began it is not: an upgrade, a lapse or a new subscription moves the billing
-  // day but not that date (an account billed on the 24th that began on a 21st read "0 days" on the
-  // 21st). Such a guess ("weak") is never shown as a count of days.
+  // Claude subscription was first created it is not: an upgrade, a lapse or a new subscription
+  // moves the billing day but not that date (an account billed on the 24th that began on a 21st
+  // read "0 days" on the 21st). Such a guess ("weak") is never shown as a count of days.
   return {at: rollForward(a), est: true, weak: u.renews_kind === "start"};
 }
 // soonest first; a guess from a Claude subscription's start goes after every known date
@@ -686,7 +705,15 @@ const renewTime = u => { const r = renewOf(u); return r && r.at ? r.at.getTime()
 // the exact moment, to the second, in local time with its zone: 2026-12-28 14:03:22 GMT+8
 const exactTime = d => d.toLocaleString(undefined, {year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit",
   minute: "2-digit", second: "2-digit", hour12: false, timeZoneName: "short"});
-const renewSource = (u, r) => !r ? "" : r.set ? "你设置的" : r.est
+const seenText = (u, r) => {
+  const s = r.seen, f = new Date(s.from), t = new Date(s.to);
+  const when = t - f > SEEN_EXACT ? `${exactTime(f)} 到 ${exactTime(t)} 之间（这期间 redline 没在看）` : `约 ${exactTime(t)}`;
+  return `订阅开始于 ${when}：redline 最后一次看到它是 Free、第一次看到它是付费`
+    + (r.from ? `；按每月续费，下次在 ${exactTime(r.from)} 到 ${exactTime(r.at)} 之间` : "；按每月同一时刻续费推算")
+    + (s.tier_change ? `；之后从 ${s.tier_change.was} 换到了 ${s.tier_change.now}，换档会不会改账单日不清楚，可能不准` : "")
+    + (r.superseded ? "；比你之前手填的日期新，所以用它" : "");
+};
+const renewSource = (u, r) => !r ? "" : r.src === "billing" ? "claude.ai 账单" : r.set ? "你设置的" : r.seen ? seenText(u, r) : r.est
   ? (u.provider === "claude" ? "估算：Claude 只报告订阅开始的时刻，按每月同一天同一时刻续费推算" : "估算：上次报告的到期时刻已过，按每月续费推算")
   : `${{claude: "Claude", codex: "Codex", gemini: "Gemini"}[u.provider] || u.provider} 报告`;
 function renewParts(r) {
@@ -723,7 +750,9 @@ function renewTag(u) {
   if (r.weak) return `<div class="sub far" title="${esc((price ? price.tip + " · " : "")
     + `到期未知：按订阅开始的时刻每月推算是 ${exactTime(r.at)}，但升级、重新订阅后账单日会变，这个推算不可靠 · 展开后点 ✎ 填写真实日期`)}">${cost} ?</div>`;
   const d = Math.max(0, p.days);
+  const lo = r.from ? Math.max(0, renewParts({at: r.from}).days) : null;
   const tip = `${price ? price.tip + " · " : ""}到期 ${exactTime(r.at)}（${renewSource(u, r)}）`;
+  if (lo != null && lo !== d) return `<div class="sub far" title="${esc(tip)}">${cost} ~${lo}-${d}d</div>`;
   // An estimate is only the monthly renewal of a running subscription: worth knowing, not alarming.
   // Colour is for a real end (reported, or the date you set) coming up.
   return `<div class="sub ${r.est ? "far" : dayLevel(d)}" title="${esc(tip)}">${cost} ${r.est ? "~" : ""}${d}d</div>`;
@@ -1027,6 +1056,7 @@ function renewDetail(u) {
   const r = renewOf(u), p = renewParts(r);
   const value = !r || !r.at ? (isFree(u) ? "没有订阅" : "未知 · 点 ✎ 填写（日期，或日期加时刻）")
     : r.weak ? `未知 · 按订阅开始的时刻推算是 ${exactTime(r.at)}，不可靠 · 点 ✎ 填写`
+    : r.from ? `${exactTime(r.from)} 到 ${exactTime(r.at)} 之间（估算）`
     : `${exactTime(r.at)}${r.est ? "（估算）" : ""} · ${p.days <= 0 ? "今天" : "还有 " + p.days + " 天"}`;
   const cls = r && !r.est && p.cls ? "warn" : "";
   return `<div class="wide"><span>${r && r.est && !r.weak ? "到期（估算）" : "到期"}</span><div class="prj">`
