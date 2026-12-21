@@ -143,14 +143,22 @@ def test_used_up_accounts_say_when_they_are_back_and_usable_ones_are_marked(run_
     {name: "weekly weekly_all", used_percent: 50.4, resets_at: future(50)},
     {name: "weekly Fable", used_percent: 100, resets_at: future(50)}]);
   const card = row(named, null);
-  assert.match(card, /<div class="mx"><div class="m max alt"[^>]*><span class="k">Fable<\/span>/);   // a line of its own on the card
+  // Fable goes into the 7d bar: no line of its own, no 5h; its usage a band, its cap a tick at half the week
+  assert.doesNotMatch(card, /class="mx"|<span class="k">Fable/);
+  const week = card.match(/<div class="m"[^>]*><span class="k">7d<\/span>[\s\S]*?<\/span><\/div>/)[0];
+  assert.match(week, /<s class="mb full" style="width:50\.0%"><\/s><u class="mc full" style="left:50\.0%"><\/u>/);
+  assert.match(week, /<em class="mt full">Fable MAX<\/em>/);
+  assert.match(week, /its own cap is 50% of the week/);
+  assert.doesNotMatch(card.match(/<span class="k">5h<\/span>[\s\S]*?<\/div>/)[0], /Fable/);
+  named.windows[3].used_percent = 40;                                                  // 40% of Fable = 20% of the week
+  assert.match(row(named, null), /<s class="mb" style="width:20\.0%"><\/s>[\s\S]*?<em class="mt">Fable 40%<\/em>/);
   assert.doesNotMatch(card, /All models/);                                             // the all-models copy of 7d is left out
   assert.equal(niceName("weekly weekly_all"), "7d all models");
   assert.equal(niceName("weekly Fable"), "7d Fable");
   assert.equal(niceName("seven_day_opus"), "seven day opus");
   // a weekly-all limit that differs from 7d stays, by its name
   named.windows[2].used_percent = 80;
-  assert.match(row(named, null), /<span class="k">All models<\/span>[\s\S]*?80%/);
+  assert.match(row(named, null), /<em class="mt">All models 80%<\/em>/);
   // a codex account with a spent primary window is blocked too; gemini never is
   const cx = {...usage("cx"), provider: "codex", windows: [{name: "primary", used_percent: 100, resets_at: future(3)}]};
   assert.ok(blockedOf(cx));
@@ -307,7 +315,7 @@ def test_the_limit_that_runs_out_first_drives_the_gauge_and_a_used_up_limit_sits
   const cap = {...base, windows: [{name: "5h", used_percent: 99.9, resets_at: future(1)}, {name: "7d", used_percent: 60, resets_at: null}]};
   assert.equal(blockedOf(cap), null);
   assert.match(row(cap, null), /<span class="v">99%<\/span>/);
-  assert.match(row(cap, null), /in fact 99 and up, usually still usable/);
+  assert.match(row(cap, null), /has not been refused since this window began: usually still usable/);
 })();
 """)
 

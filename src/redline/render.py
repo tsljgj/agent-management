@@ -125,6 +125,8 @@ def render_table(usages: list[Usage], stream=None) -> str:
             if k == "models" and isinstance(v, dict):  # Gemini: what is left of each model
                 lines.append(f"    {_c('models:', '2', color)} " + " · ".join(f"{m} {left}" for m, left in v.items()))
                 continue
+            if k == "limit_hit":  # when Claude Code was refused: it already shows as MAX
+                continue
             if k == "banked_resets" and isinstance(v, dict):
                 available = v.get("available")
                 text = str(available) if available is not None else "unknown"

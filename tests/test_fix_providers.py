@@ -742,3 +742,42 @@ def test_claude_token_endpoint_refusing_a_plan_without_claude_code_is_no_login_p
     monkeypatch.setattr(claude, "request_json", fake)
     u = fetch_usage(Account("c", "claude", str(d)), refresh_tokens=True)
     assert not u.ok and u.plan == "free" and u.error == claude.NO_CLAUDE_CODE
+
+
+def _refusal_line(at: float, text: str = "You've hit your limit · resets 3pm (America/New_York)") -> str:
+    from datetime import datetime, timezone
+
+    return json.dumps({"type": "assistant", "isApiErrorMessage": True, "error": "rate_limit",
+                       "timestamp": datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z"),
+                       "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}})
+
+
+def test_claude_100_is_99_until_claude_code_was_refused_in_that_window(home, monkeypatch):
+    from datetime import datetime, timezone
+
+    d = make_claude(home / "c")
+    acct = Account("c", "claude", str(d))
+    reset = time.time() + 3600  # the 5h window began 4 h ago
+    iso = datetime.fromtimestamp(reset, timezone.utc).isoformat()
+    _plan_profile(monkeypatch, {"organization_type": "claude_max", "rate_limit_tier": "default_claude_max_20x"},
+                  usage={"five_hour": {"utilization": 100, "resets_at": iso},
+                         "seven_day": {"utilization": 100, "resets_at": datetime.fromtimestamp(
+                             time.time() + 2 * 86400, timezone.utc).isoformat()}})
+    u = fetch_usage(acct)
+    assert [w.used_percent for w in u.windows] == [claude.AT_CAP, claude.AT_CAP]   # no refusal: still usable
+    proj = d / "projects" / "-w-api"
+    proj.mkdir(parents=True)
+    log = proj / "s1.jsonl"
+    # a refusal from before this 5h window began says nothing about it
+    log.write_text(json.dumps({"type": "user", "cwd": "/w/api"}) + "\n" + _refusal_line(reset - 6 * 3600) + "\n")
+    os.utime(log, None)
+    assert [w.used_percent for w in fetch_usage(acct).windows][0] == claude.AT_CAP
+    # one inside the window: that window really is used up (the 7d one too: it began days ago)
+    with open(log, "a") as f:
+        f.write(_refusal_line(time.time() - 600) + "\n")
+    u = fetch_usage(acct)
+    assert [w.used_percent for w in u.windows] == [100.0, 100.0]
+    assert set(u.extra["limit_hit"]) == {"5h", "7d"}
+    # an ordinary API error is no refusal for a used-up limit
+    log.write_text(_refusal_line(time.time() - 60, "API Error: 529 overloaded") + "\n")
+    assert [w.used_percent for w in fetch_usage(acct).windows][0] == claude.AT_CAP

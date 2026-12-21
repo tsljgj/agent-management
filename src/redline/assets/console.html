@@ -125,8 +125,10 @@ main::-webkit-scrollbar{width:4px}main::-webkit-scrollbar-thumb{background:var(-
 .sub.mid{--c:var(--warn)}.sub.high{--c:var(--red)}.sub.far{--c:var(--dim);font-weight:400;text-shadow:none}
 .sub .pr{color:var(--fg);text-shadow:none;font-weight:600;letter-spacing:.02em}.sub .pr.unk{color:var(--dim)}
 /* token expired but the old numbers are still shown: one click renews it (or logs in) */
-.reauth{align-self:flex-start;font-size:10px;letter-spacing:.06em;font-weight:600;color:var(--warn);white-space:nowrap}
-.reauth:hover{color:var(--acc)}
+.reauth{align-self:flex-start;font-size:10.5px;letter-spacing:.04em;font-weight:600;color:var(--warn);white-space:nowrap;
+  min-height:22px;padding:0 9px;border:1px solid rgba(255,176,0,.5);border-radius:11px;transition:color .12s,border-color .12s,background .12s,transform .08s}
+.reauth:hover{color:var(--acc);border-color:var(--acc);background:rgba(0,229,255,.08)}
+.reauth:active{transform:scale(.94)}
 .weekly{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:10px;color:var(--dim)}
 .weekly.unstarted,.weekly.unknown{color:var(--warn);font-weight:600}
 .weekly.busy{color:var(--acc)}
@@ -165,7 +167,8 @@ main::-webkit-scrollbar{width:4px}main::-webkit-scrollbar-thumb{background:var(-
 .det .prj em{font-style:normal;color:var(--dim);font-size:11px;white-space:nowrap}
 .det .prj em.on{color:var(--ok)}
 /* small inline controls (✎ renew, reconnect, projects): framed, at least 24px tall, easy to hit */
-.det .prj button{color:var(--dim);font-size:11px;white-space:nowrap;min-height:24px;min-width:26px;padding:2px 8px;
+.det .prj button:active{transform:scale(.94)}
+.det .prj button{color:var(--dim);font-size:11px;white-space:nowrap;min-height:26px;min-width:30px;padding:2px 9px;
   border:1px solid var(--faint);border-radius:3px;transition:color .12s,border-color .12s,background .12s,transform .08s}
 .det .prj button:hover{color:var(--acc);border-color:var(--acc);background:rgba(0,229,255,.06)}
 .det .prj button:active{transform:scale(.95)}
@@ -174,6 +177,8 @@ main::-webkit-scrollbar{width:4px}main::-webkit-scrollbar-thumb{background:var(-
 .det .used button{display:inline-flex;gap:5px;align-items:baseline;color:var(--fg);font-size:12px;min-width:0;max-width:100%}
 .det .used button b{flex:none;max-width:140px}
 .det .used button:hover b{color:var(--acc)}
+.det .used button{min-height:26px;padding:0 6px;margin:0 -6px;border-radius:3px;align-items:center;transition:background .12s,transform .08s}
+.det .used button:hover{background:rgba(0,229,255,.07)}.det .used button:active{transform:scale(.96)}
 .det .used .more{font-size:11px;color:var(--dim);font-style:normal}
 .usd.none{--c:var(--dim);text-shadow:none}
 .gemini .rate b,.gemini .rate span{display:none}
@@ -181,19 +186,25 @@ main::-webkit-scrollbar{width:4px}main::-webkit-scrollbar-thumb{background:var(-
 /* meter: label · bar · % on one line, "↻ time to reset" right under its own bar */
 /* one label width for 5h / 7d / 30d, so the bars start in line; only a long name (primary) widens it */
 .m{display:grid;grid-template-columns:22px 1fr 40px;align-items:center;gap:4px 8px}
-/* a model's own weekly limit (Fable...): its own line under 5h and 7d, in the 7d column first */
-.mx{grid-column:2/4;display:grid;grid-template-columns:1fr 1fr;column-gap:24px;row-gap:6px;margin-top:-6px}
-.mx .m:only-child{grid-column:2}
+/* a model's own weekly limit (Fable) inside the 7d bar: its usage a violet band under the week's
+   fill, its cap a tick that turns red when the model is used up; its % after the reset time */
+.bar .mb{position:absolute;left:0;bottom:-2px;height:2px;background:#b18cff;text-decoration:none}
+.bar .mc{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:#b18cff;opacity:.8}
+.bar .mb.full,.bar .mc.full{background:var(--red);opacity:1}
+.m .t .mt{font-style:normal;margin-left:8px;color:#b18cff}.m .t .mt.hi{color:var(--warn)}.m .t .mt.full{color:var(--red);font-weight:600}
 .m.alt{grid-template-columns:auto 1fr 40px}
 .m .t{grid-column:2/4;color:var(--dim);font-size:10.5px;white-space:nowrap;line-height:1}
 .m .t.urgent{color:var(--acc)}
 .m.max .t{color:var(--fg)}
 .m.max.gate .t{color:#fff;font-weight:600;font-size:11.5px}
 /* ▶ on an idle label: start that window now */
-.m .t .go{margin:-5px -4px -5px 2px;padding:5px 6px;font-size:10px;line-height:1;color:var(--warn);cursor:pointer;border-radius:3px}
-.m .t .go:hover:not(:disabled){background:rgba(0,229,255,.1)}
-.m .t .go:hover{color:var(--acc);text-shadow:0 0 6px var(--acc)}
-.m .t .go:disabled{color:var(--dim);text-shadow:none;cursor:wait}
+/* start a window's countdown: a real button (a pill, 22px tall), not a glyph to aim at */
+.m .t .go{display:inline-flex;align-items:center;gap:4px;height:22px;margin:-6px 0 -6px 8px;padding:0 10px;font-size:11px;
+  font-weight:600;line-height:1;color:var(--warn);border:1px solid rgba(255,176,0,.5);border-radius:11px;background:rgba(255,176,0,.06);
+  transition:color .12s,background .12s,border-color .12s,transform .08s}
+.m .t .go:hover:not(:disabled){color:var(--acc);border-color:var(--acc);background:rgba(0,229,255,.1)}
+.m .t .go:active:not(:disabled){transform:scale(.94);background:rgba(0,229,255,.18)}
+.m .t .go:disabled{color:var(--dim);border-color:var(--faint);background:none;cursor:wait}
 .m .k{font-size:10px;color:var(--dim)}
 .bar{height:4px;background:var(--faint);position:relative}
 .bar i{position:absolute;left:0;top:0;bottom:0;background:var(--c);box-shadow:0 0 6px var(--c)}
@@ -203,7 +214,10 @@ main::-webkit-scrollbar{width:4px}main::-webkit-scrollbar-thumb{background:var(-
 .m.max .v{color:var(--red);font-size:11px;letter-spacing:.04em}
 .stale .m{opacity:.4}
 .need{grid-column:2/4;display:flex;gap:12px;align-items:center;color:var(--dim);overflow:hidden;white-space:nowrap}
-.need button{color:var(--acc);font-weight:600}
+.need button{color:var(--acc);font-weight:600;min-height:26px;padding:0 12px;border:1px solid rgba(0,229,255,.45);border-radius:13px;
+  white-space:nowrap;transition:background .12s,border-color .12s,transform .08s}
+.need button:hover{background:rgba(0,229,255,.1);border-color:var(--acc)}
+.need button:active{transform:scale(.95);background:rgba(0,229,255,.18)}
 .need span{overflow:hidden;text-overflow:ellipsis;font-size:11px}
 .need.identity{align-items:flex-start;flex-direction:column;gap:5px;white-space:normal;color:var(--warn)}
 .need.identity span{overflow:visible;overflow-wrap:anywhere}
@@ -250,7 +264,8 @@ button{transition:color .12s}
 .pl .dl{text-align:right;white-space:nowrap;color:var(--dim)}
 .pl .soon{color:var(--warn)}.pl .gone{color:var(--red)}
 .pl.unk .dt,.pl.unk .dl{color:var(--faint)}
-.pl button{color:var(--dim);min-height:26px;min-width:26px;padding:2px 8px;border:1px solid transparent;border-radius:3px;transition:color .12s,border-color .12s,background .12s}
+.pl button{color:var(--dim);min-height:28px;min-width:30px;padding:2px 8px;border:1px solid var(--faint);border-radius:3px;transition:color .12s,border-color .12s,background .12s,transform .08s}
+.pl button:active{transform:scale(.94)}
 .pl button:hover{color:var(--acc);border-color:rgba(0,229,255,.4);background:rgba(0,229,255,.06)}
 .plnote{padding:12px 18px;color:var(--dim);font-size:11px;line-height:1.7}
 @media (max-width:470px){ .pl{grid-template-columns:minmax(0,1fr) 104px 46px 26px;padding-left:14px} .pl em{display:none} }
@@ -308,7 +323,7 @@ button{transition:color .12s}
 @media (max-width:360px){ header{gap:10px;padding-left:12px} .tab{letter-spacing:.02em} #age,#ver{display:none!important} }
 @media (max-width:440px){          /* two-line rows: name, then both meters */
   .acct,.acct.codex{grid-template-columns:1fr 1fr;grid-template-rows:none;height:auto;padding:9px 14px 10px;gap:6px 22px}
-  .acct .who{grid-column:1/-1;flex-direction:row;align-items:baseline;gap:10px;flex-wrap:wrap}.need,.mx{grid-column:1/-1}
+  .acct .who{grid-column:1/-1;flex-direction:row;align-items:baseline;gap:10px;flex-wrap:wrap}.need{grid-column:1/-1}
   .rate span{display:inline}.dial .rate{width:auto}
   .codex .dial{flex-basis:100%}
 }
@@ -443,21 +458,30 @@ function noClaudeCode(u) { return !u.ok && /not included in this plan/.test(u.er
 /* ---------- render ---------- */
 // "↻ 2h 08m" = resets in 2h 08m. Missing Codex reset data needs an explicit server classification.
 const resetText = l => l == null ? "idle" : l > 0 ? "↻ " + span(l) : "↻ now";
-function meter(w, label, weekly = null, go = "", gate = false) {
+function meter(w, label, weekly = null, go = "", gate = false, models = []) {
   if (!w) return `<div class="m none"></div>`;   // e.g. a Codex plan without a 5h window: leave the slot empty
   const p = w.used_percent, l = left(w.resets_at);
-  const cap = p != null && p >= 99.9 && p < 100 ? " (the API says 100%: in fact 99 and up, usually still usable)" : "";
-  const tip = `${w.name} ${pct(p)}${cap}${w.resets_at ? " · resets in " + span(l) + " (" + new Date(w.resets_at).toLocaleString() + ")" : " · " + (weekly ? weekly.message : "window not started")}`;
+  const cap = p != null && p >= 99.9 && p < 100 ? " (the API says 100%, but Claude Code has not been refused since this window began: usually still usable)"
+    : spent(p) && w.hit ? ` (Claude Code was refused at ${new Date(w.hit * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}: used up)` : "";
+  const sub = models.map(m => `${m.label} ${spent(m.used_percent) ? "used up" : pct(m.used_percent)}`
+    + (m.share ? ` (its own cap is ${Math.round(m.share * 100)}% of the week, marked on the bar)` : "")).join(" · ");
+  const tip = `${w.name} ${pct(p)}${cap}${sub ? " · " + sub : ""}${w.resets_at ? " · resets in " + span(l) + " (" + new Date(w.resets_at).toLocaleString() + ")" : " · " + (weekly ? weekly.message : "window not started")}`;
   // weekly window resetting soon with quota left = "use it or lose it"
   const urgent = label === "7d" && l != null && l < 36 * 3600 && (p ?? 100) < 80;
   const idle = weekly && weekly.state === "unstarted" ? "待启动" : weekly && weekly.state === "unknown" ? "待确认" : resetText(l);
-  const t = `<span class="t${urgent ? " urgent" : ""}" data-reset="${esc(w.resets_at || "")}">${l == null ? idle : resetText(l)}${go}</span>`;
+  // a model's own weekly limit inside the week's bar: its usage as a band, its cap as a tick
+  const marks = models.filter(m => m.share > 0 && m.share < 1).map(m => {
+    const at = m.share * 100, fill = Math.min(at, Math.max(0, (m.used_percent ?? 0) * m.share));
+    return `<s class="mb${spent(m.used_percent) ? " full" : ""}" style="width:${fill.toFixed(1)}%"></s><u class="mc${spent(m.used_percent) ? " full" : ""}" style="left:${at.toFixed(1)}%"></u>`;
+  }).join("");
+  const tags = models.map(m => `<em class="mt${spent(m.used_percent) ? " full" : (m.used_percent ?? 0) >= 90 ? " hi" : ""}">${esc(m.label)} ${spent(m.used_percent) ? "MAX" : pct(m.used_percent)}</em>`).join("");
+  const t = `<span class="t${urgent ? " urgent" : ""}" data-reset="${esc(w.resets_at || "")}">${l == null ? idle : resetText(l)}${tags}${go}</span>`;
   const cls = label.length > 3 ? " alt" : "";
   // used up: a full red bar; the window the account waits on ("gate") has its countdown brighter
-  if (spent(p)) return `<div class="m max${cls}${gate ? " gate" : ""}" title="${esc(tip)}"><span class="k">${esc(label)}</span><div class="bar"></div><span class="v">MAX</span>${t}</div>`;
+  if (spent(p)) return `<div class="m max${cls}${gate ? " gate" : ""}" title="${esc(tip)}"><span class="k">${esc(label)}</span><div class="bar">${marks}</div><span class="v">MAX</span>${t}</div>`;
   const width = p == null ? 0 : Math.min(100, Math.max(0, p));
   return `<div class="m${cls}" style="--c:${lvl(p)}" title="${esc(tip)}"><span class="k">${esc(label)}</span>
-    <div class="bar"><i style="width:${width}%"></i></div><span class="v">${pct(p)}</span>${t}</div>`;
+    <div class="bar"><i style="width:${width}%"></i>${marks}</div><span class="v">${pct(p)}</span>${t}</div>`;
 }
 const infoOf = u => ((DATA.meta || {}).accounts || {})[`${u.provider}:${u.account}`] || {};
 const identityMismatch = u => infoOf(u).login_mismatch === true;
@@ -524,11 +548,17 @@ function quotaMeters(u) {
   }
   const b = blockedOf(u);
   const gate = w => !!b && b.windows.includes(w) && (!b.at || w.resets_at === b.at);
-  return slots.map((w, i) => meter(w, w?.name || (i ? "7d" : "5h"), w?.name === "7d" ? weeklyOf(u) : null, startControl(u, w), gate(w))).join("")
-    + modelMeters(u);
+  const hits = (u.extra || {}).limit_hit || {};
+  const models = modelWindows(u).map(w => ({...w, label: modelLabel(w.name), share: MODEL_SHARE[modelLabel(w.name).toLowerCase()]}));
+  return slots.map((w, i) => meter(w && hits[w.name] ? {...w, hit: hits[w.name]} : w, w?.name || (i ? "7d" : "5h"),
+    w?.name === "7d" ? weeklyOf(u) : null, startControl(u, w), gate(w), w?.name === "7d" ? models : [])).join("");
 }
-// Claude's weekly limits of one model (Fable, Opus...): a line of their own under 5h and 7d, the
-// model's name for the label. The all-models copy of 7d is left out.
+/* How much of the whole week one model may use on its own: Fable's weekly limit is half of the
+   week's (the user's figure, 2026-12; the API gives no ratio). Its usage is drawn as a band inside
+   the 7d bar and its cap as a tick there; a model without a known share is named, not drawn. */
+const MODEL_SHARE = {fable: 0.5};
+// Claude's weekly limits of one model (Fable, Opus...), by the model's name. They go into the 7d
+// meter (see MODEL_SHARE), never a line of their own. The all-models copy of 7d is left out.
 const modelLabel = n => {
   const m = /^(?:7d|weekly)\s+(.+)$/i.exec(String(n || ""));
   if (!m) return null;
@@ -540,17 +570,12 @@ function modelWindows(u) {
   return u.windows.filter(w => !MAIN_WINDOW.test(w.name) && modelLabel(w.name) && w.used_percent != null
     && !(/all/i.test(w.name) && week && Math.abs(w.used_percent - (week.used_percent ?? -99)) < 1));
 }
-function modelMeters(u) {
-  const ws = modelWindows(u);
-  if (!ws.length) return "";
-  return `<div class="mx">${ws.map(w => meter(w, modelLabel(w.name))).join("")}</div>`;
-}
-// One entry point per window: a small ▶ on the meter's idle label (Claude 5h, Codex weekly).
+// One entry point per window: a "▶ 开始" pill on the meter's idle label (Claude 5h, Codex weekly).
 function startControl(u, w) {
   const [act, busy, can] = w?.name === "5h" && u.provider === "claude" ? ["start-5h", start5hBusy(u), canStart5h(u)]
     : w?.name === "7d" && u.provider === "codex" ? ["start-countdown", countdownBusy(u), canStartWeekly(u)] : [];
-  if (busy) return `<button class="act go" data-act="${act}" disabled title="正在开始计时">…</button>`;
-  return can ? `<button class="act go" data-act="${act}" title="开始计时">▶</button>` : "";
+  if (busy) return `<button class="act go" data-act="${act}" disabled title="正在开始计时">… 开始中</button>`;
+  return can ? `<button class="act go" data-act="${act}" title="开始计时">▶ 开始</button>` : "";
 }
 const start5hPending = new Set();
 const start5hOf = u => ((DATA.meta || {}).start5h || {})[accountKey(u)] || {};

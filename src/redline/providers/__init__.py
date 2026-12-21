@@ -145,6 +145,8 @@ def fetch_usage(account: Account, refresh_tokens: bool = False) -> Usage:
             account=account.name, provider=account.provider, ok=False,
             error=f"{type(e).__name__}: {e}",
         )
+    if account.provider == "claude" and u.ok:
+        _mark_used_up(account, u)
     current = load_identity_key(account)
     changed = before != current
     if account.provider == "claude":
@@ -156,3 +158,29 @@ def fetch_usage(account: Account, refresh_tokens: bool = False) -> Usage:
                   error="account login changed while fetching usage; refresh to verify")
     u.identity_key = current
     return u
+
+
+WINDOW_SECONDS = {"5h": 5 * 3600}
+WEEK_SECONDS = 7 * 86400
+
+
+def _mark_used_up(account: Account, u: Usage) -> None:
+    """A Claude window the usage endpoint reads as 100 is "99 and up" (claude.AT_CAP), still usable,
+    unless Claude Code has refused this account for a used-up limit since that window began: then
+    it really is used up (100, MAX). Never raises."""
+    from datetime import timezone
+
+    try:
+        from ..sessions import limit_hit
+
+        for w in u.windows:
+            if w.used_percent != claude.AT_CAP or w.resets_at is None:
+                continue
+            reset = w.resets_at if w.resets_at.tzinfo else w.resets_at.replace(tzinfo=timezone.utc)
+            start = reset.timestamp() - WINDOW_SECONDS.get(w.name, WEEK_SECONDS)
+            at = limit_hit(account, start)
+            if at is not None:
+                w.used_percent = 100.0
+                u.extra.setdefault("limit_hit", {})[w.name] = at
+    except Exception:
+        pass
