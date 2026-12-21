@@ -154,3 +154,50 @@ def test_collect_includes_gemini_logins_named_by_the_address(tmp_path, monkeypat
     assert [(u.provider, u.account) for u in out] == [("gemini", "alice")]
     assert cli.collect([], gemini=False) == []
     assert gemini.name_for(tmp_path, "alice@gmail.com", {"alice"}) == "alice-2"
+
+
+def test_a_refusal_says_googles_own_reason_and_why_the_project_is_missing(tmp_path, monkeypatch):
+    home = _login(tmp_path)
+
+    def fake(method, url, **kw):
+        if url == gemini.LOAD_URL:
+            raise HTTPStatusError(400, json.dumps({"error": {"status": "FAILED_PRECONDITION", "message": "User not onboarded"}}), url)
+        raise HTTPStatusError(403, json.dumps({"error": {"code": 403, "status": "PERMISSION_DENIED",
+                                                          "message": "Cloud AI Companion API has not been used"}}), url)
+
+    monkeypatch.setattr(gemini, "request_json", fake)
+    u = gemini.fetch_usage(home, "me")
+    assert not u.ok and "HTTP 403" in u.error
+    assert "PERMISSION_DENIED: Cloud AI Companion API has not been used" in u.error
+    assert "loadCodeAssist HTTP 400 (FAILED_PRECONDITION: User not onboarded)" in u.error
+    assert "no Code Assist project" in u.error
+    assert "ya29" not in u.error and "1//rt" not in u.error
+
+
+def test_the_cli_home_variable_moves_the_gemini_dir_and_diagnose_says_what_it_found(tmp_path, monkeypatch):
+    other = tmp_path / "elsewhere"
+    monkeypatch.setenv("GEMINI_CLI_HOME", str(other))
+    assert gemini.homes() == [other / ".gemini"]
+    monkeypatch.delenv("GEMINI_CLI_HOME")
+    home = _login(tmp_path)
+    (home / "settings.json").write_text(json.dumps({"security": {"auth": {"selectedType": "oauth-personal"}}}))
+    monkeypatch.setattr(gemini, "cli_path", lambda: None)
+    monkeypatch.setattr(gemini, "_cli_files", lambda: [])
+    d = gemini.diagnose()
+    assert d["cli"] is None and d["client"] is False and not d["encrypted_storage"]
+    assert d["homes"] == [{"path": str(home), "exists": True, "creds": True, "refresh_token": True,
+                           "expires_at": d["homes"][0]["expires_at"], "email": "me@gmail.com", "auth_type": "oauth-personal"}]
+    assert "ya29" not in json.dumps(d) and "1//rt" not in json.dumps(d)
+
+
+def test_logging_in_opens_the_gemini_cli_or_says_it_is_missing(monkeypatch):
+    from redline import actions, clis
+
+    monkeypatch.setattr(clis, "find_cli", lambda name: None)
+    with pytest.raises(actions.ActionError, match="npm install -g @google/gemini-cli"):
+        actions.dispatch("gemini-login", {})
+    opened = []
+    monkeypatch.setattr(clis, "find_cli", lambda name: "/usr/bin/gemini")
+    monkeypatch.setattr(actions, "_spawn_terminal", lambda argv, env, title, exports=None: opened.append(argv))
+    assert "Login with Google" in actions.dispatch("gemini-login", {})
+    assert opened == [["/usr/bin/gemini"]]

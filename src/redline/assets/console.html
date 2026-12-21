@@ -183,6 +183,7 @@ main::-webkit-scrollbar{width:4px}main::-webkit-scrollbar-thumb{background:var(-
 .usd.none{--c:var(--dim);text-shadow:none}
 .gemini .rate b,.gemini .rate span{display:none}
 .det b.acc{color:var(--acc)}
+.det b.wrap{white-space:normal;word-break:break-word;overflow:visible;text-overflow:clip}
 /* meter: label · bar · % on one line, "↻ time to reset" right under its own bar */
 /* one label width for 5h / 7d / 30d, so the bars start in line; only a long name (primary) widens it */
 .m{display:grid;grid-template-columns:22px 1fr 40px;align-items:center;gap:4px 8px}
@@ -278,6 +279,9 @@ button{transition:color .12s}
 .det .banked-credit span,.det .banked-credit b{white-space:normal;overflow-wrap:anywhere}
 .empty{padding:48px 18px;color:var(--dim);text-align:center;line-height:2}
 .empty button{color:var(--acc);font-size:15px}
+.empty.gem button{margin:12px 0 4px;min-height:32px;padding:0 16px;border:1px solid rgba(0,229,255,.5);border-radius:16px;transition:background .12s,transform .08s}
+.empty.gem button:hover{background:rgba(0,229,255,.1)}.empty.gem button:active{transform:scale(.95)}
+.empty .checks{margin:10px auto 0;max-width:460px;text-align:left;font-size:11px;line-height:1.6;color:var(--dim);white-space:normal;word-break:break-all}
 
 /* add sheet */
 #sheet{position:fixed;left:0;right:0;top:48px;bottom:0;background:var(--bg);z-index:15;display:none;flex-direction:column}
@@ -868,9 +872,38 @@ function creditDetail(u) {
 // Gemini logins live in the Gemini CLI: signing in again happens there, not here
 function geminiErr(e) {
   e = String(e || "");
-  if (/not logged in/.test(e)) return "未登录 · 在终端运行 gemini 登录";
-  if (/expired|unauthorized|refresh/.test(e)) return "登录已过期 · 在终端运行一次 gemini";
+  if (/not logged in/.test(e)) return "没有登录 · 点 登录 在终端里用 Google 登录";
+  if (/revoked or has expired|was revoked/.test(e)) return "Google 登录已失效 · 点 登录 重新登录";
+  if (/Gemini CLI wasn't found/.test(e)) return "token 过期，找不到 Gemini CLI 来续期 · 点 登录 运行一次 gemini";
+  const renew = e.match(/renewing the Gemini token failed \(HTTP (\d+)/);
+  if (renew) return `token 续期失败（HTTP ${renew[1]}）`;
+  if (/expired|unauthorized/.test(e)) return "登录已过期 · 点 登录 运行一次 gemini";
+  if (/refused this login \(HTTP 403\)/.test(e)) return "额度接口拒绝了这个登录（403）";
+  if (/rate limited/.test(e)) return "额度接口限流，稍后自动重试";
+  const http = e.match(/HTTP (\d{3})/);
+  if (http) return `额度接口返回 HTTP ${http[1]}`;
   return shortErr(e);
+}
+// Where redline looked for a Gemini login and what it found (from the server: paths and yes/no only)
+function geminiChecks() {
+  const g = (DATA.meta || {}).gemini;
+  if (!g) return [];
+  const rows = [g.cli ? `Gemini CLI：${g.cli}` : "Gemini CLI：没找到（PATH 和 npm / pnpm / nvm / volta 的常见位置都没有）",
+    g.cli && !g.client ? "在 Gemini CLI 安装包里没找到它的 OAuth client：token 过期后无法自动续期" : ""];
+  for (const h of g.homes || []) {
+    const creds = h.creds === "unreadable" ? "登录文件读不了" : h.creds ? "有登录文件 oauth_creds.json" : "没有登录文件 oauth_creds.json";
+    const auth = h.auth_type && h.auth_type !== "oauth-personal" ? ` · 登录方式设成了 ${h.auth_type}（不是 Login with Google，没有额度可读）` : "";
+    rows.push(`${h.path}：${h.exists ? creds : "目录不存在"}${h.email ? " · " + h.email : ""}${h.creds === true && !h.refresh_token ? " · 没有 refresh token" : ""}${auth}`);
+  }
+  if (g.encrypted_storage) rows.push("设置了 GEMINI_FORCE_ENCRYPTED_FILE_STORAGE：登录存在加密存储里，redline 读不到");
+  return rows.filter(Boolean);
+}
+function geminiEmpty() {
+  const checks = geminiChecks();
+  return `<div class="empty gem">没有找到 Gemini 登录<br>`
+    + `<button class="act" data-act="gemini-login">登录 Gemini ›</button>`
+    + `<div class="checks">打开一个终端运行 gemini，在里面选 Login with Google，登录完会自动出现在这里。`
+    + (checks.length ? `<br>查过的地方：` + checks.map(c => `<br>· ${esc(c)}`).join("") : "") + `</div></div>`;
 }
 function reauthTag(u) {
   if (identityMismatch(u) || !lapsed(u)) return "";
@@ -905,7 +938,7 @@ function row(u, bestName) {
     .concat(extraEntries(u).filter(([k]) => k !== "credits").map(([k, v]) => `${k} ${v}`));
   const tip = mismatch ? identityMessage(u) : [u.email, u.plan, ...extra, u.stale ? `as of ${new Date(u.fetched_at).toLocaleString()} · ${u.error}` : ""].filter(Boolean).join(" · ");
   const body = u.provider === "gemini" && failed(u)
-    ? `<div class="need"><button data-act="retry">retry ⟳</button><span title="${esc(u.error)}">${esc(geminiErr(u.error))}</span></div>`
+    ? `<div class="need"><button data-act="retry">retry ⟳</button><button class="act" data-act="gemini-login" title="打开终端运行 gemini，用 Google 重新登录">登录 ›</button><span title="${esc(u.error)}">${esc(geminiErr(u.error))}</span></div>`
     : mismatch
     ? `<div class="need identity"><strong>登录账号不符</strong><span>实际：${esc(infoOf(u).email || u.email || "未知")}</span><span>预期：${esc(infoOf(u).expected_email || "未知")}</span><button class="act" data-act="login">重新登录预期账号 ›</button></div>`
     : noClaudeCode(u)
@@ -954,7 +987,11 @@ function geminiDetails(u) {
   if (resets.length) rows.push(kvRow("resets", resets.join(" · ")));
   const models = Object.entries(ex.models && typeof ex.models === "object" ? ex.models : {});
   if (models.length) rows.push(kvRow("models", models.map(([m, v]) => `${m} ${v}`).join(" · ")));
-  if (!u.ok) rows.push(kvRow("error", u.error || "", "red"));
+  if (!u.ok) {
+    rows.push(kvRow("error", u.error || "", "red wrap"));   // the whole reason, Google's own words included
+    for (const c of geminiChecks()) rows.push(kvRow("checked", c, "wrap"));
+    rows.push(`<div class="wide acts act"><button data-act="gemini-login">登录 Gemini ›</button></div>`);
+  }
   return `<div class="det">${rows.join("")}</div>`;
 }
 // "used in": the last few projects on one line (● = running now); the rest behind +N
@@ -1101,7 +1138,7 @@ function render() {
     const tab = document.querySelector(`.tab[data-tab="${p}"]`);
     if (!tab) continue;
     $("#n" + p).textContent = mine.length || "";
-    if (p === "gemini") tab.classList.toggle("hide", !mine.length && TAB !== "gemini");   // only once there is a Gemini login
+    if (p === "gemini") tab.classList.remove("hide");   // always there: with no login it says how to sign in
     const hot = p === "gemini" ? mine.some(u => failed(u) || u.windows.some(w => w.used_percent >= 90))
       : mine.some(u => reauth(u) || u.windows.some(w => w.name === "5h" && w.used_percent >= 90));
     tab.classList.toggle("hot", hot);
@@ -1132,7 +1169,7 @@ function render() {
   $("#wake").textContent = waiting ? `⚡${waiting}` : "⚡";
   if (!mine.length) {
     $("#list").innerHTML = TAB === "gemini"
-      ? `<div class="empty">${DATA.fetched_at || us.length ? "no Gemini login found<br>run <code>gemini</code> in a terminal and sign in with Google" : "…"}</div>`
+      ? (DATA.fetched_at || us.length ? geminiEmpty() : `<div class="empty">…</div>`)
       : DATA.fetched_at || us.length
       ? `<div class="empty">no ${TAB} accounts<br><button class="act" id="emptyAdd">+ add one</button></div>`
       : `<div class="empty">…</div>`;
@@ -1439,7 +1476,10 @@ $("#list").addEventListener("click", e => {
     } else toggleRow(c);
     return;
   }
-  const b = e.target.closest("[data-act]"), card = b.closest(".acct"), name = card.dataset.name;
+  const b = e.target.closest("[data-act]");
+  if (b.dataset.act === "gemini-login") return action({action: "gemini-login"});
+  const card = b.closest(".acct"), name = card ? card.dataset.name : "";
+  if (!card) return;
   if (b.dataset.act === "del") {
     if (!b.classList.contains("arm")) {   // first click arms, second removes
       b.classList.add("arm"); b.textContent = "sure?";

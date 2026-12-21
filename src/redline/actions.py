@@ -481,6 +481,44 @@ def get_account(name: str, provider: str | None = None) -> Account:
 # ------------------------------------------------------------ terminals
 
 
+def _spawn_terminal(argv: list[str], env: dict, title: str, exports: dict | None = None) -> None:
+    cwd = str(Path.home())
+    if sys.platform == "win32":
+        # One string, the way cmd.exe parses it: /S drops only the outer quotes, so a CLI under a
+        # path with spaces (Program Files, a user name with a space) still runs. A list would get
+        # its /k argument wrapped in backslash-escaped quotes, which cmd.exe can't read.
+        cmdline = subprocess.list2cmdline(argv)
+        subprocess.Popen(
+            f'cmd.exe /S /K "title {title} && {cmdline}"',
+            env=env, cwd=cwd, creationflags=subprocess.CREATE_NEW_CONSOLE,
+        )
+    elif sys.platform == "darwin":
+        exp = " ".join(f"export {k}={shlex.quote(v)};" if v is not None else f"unset {k};"
+                       for k, v in (exports or {}).items())
+        script = f"cd {shlex.quote(cwd)}; {exp} {shlex.join(argv)}"
+        apple = f'tell application "Terminal" to do script "{_applescript_escape(script)}"'
+        subprocess.Popen(["osascript", "-e", apple, "-e", 'tell application "Terminal" to activate'])
+    else:
+        for term in (["x-terminal-emulator", "-e"], ["gnome-terminal", "--"], ["konsole", "-e"], ["xterm", "-e"]):
+            if shutil.which(term[0]):
+                subprocess.Popen([*term, *argv], env=env, cwd=cwd, start_new_session=True)
+                break
+        else:
+            raise ActionError("no terminal emulator found")
+
+
+def gemini_login() -> str:
+    """Gemini logins live in the Gemini CLI: open a terminal running `gemini`, where its own sign-in
+    (Login with Google, in the browser) runs. redline picks the login up on the next sync."""
+    from .clis import cli_env, find_cli
+
+    exe = find_cli("gemini")
+    if exe is None:
+        raise ActionError("没找到 gemini 命令（PATH 和常见安装位置都没有）：先运行 npm install -g @google/gemini-cli")
+    _spawn_terminal([exe], cli_env(exe, child_env(None)), "redline: gemini login")
+    return "opened a terminal running gemini: choose Login with Google there (or type /auth)"
+
+
 def open_terminal(acct: Account, argv: list[str] | None = None, extra_env: dict | None = None) -> str:
     """Open a new terminal window running `argv` (default: the provider CLI) as this account."""
     from .clis import cli_env, find_cli
@@ -494,31 +532,7 @@ def open_terminal(acct: Account, argv: list[str] | None = None, extra_env: dict 
         raise ActionError(f"{argv[0]!r} not found (not on PATH or in the usual install locations)")
     argv[0] = exe
     env = cli_env(exe, child_env({**acct.env(), **(extra_env or {})}))
-    cwd = str(Path.home())
-    title = f"redline: {acct.name}"
-
-    if sys.platform == "win32":
-        # One string, the way cmd.exe parses it: /S drops only the outer quotes, so a CLI under a
-        # path with spaces (Program Files, a user name with a space) still runs. A list would get
-        # its /k argument wrapped in backslash-escaped quotes, which cmd.exe can't read.
-        cmdline = subprocess.list2cmdline(argv)
-        subprocess.Popen(
-            f'cmd.exe /S /K "title {title} && {cmdline}"',
-            env=env, cwd=cwd, creationflags=subprocess.CREATE_NEW_CONSOLE,
-        )
-    elif sys.platform == "darwin":
-        exports = " ".join(f"export {k}={shlex.quote(v)};" if v is not None else f"unset {k};"
-                           for k, v in acct.env().items())
-        script = f"cd {shlex.quote(cwd)}; {exports} {shlex.join(argv)}"
-        apple = f'tell application "Terminal" to do script "{_applescript_escape(script)}"'
-        subprocess.Popen(["osascript", "-e", apple, "-e", 'tell application "Terminal" to activate'])
-    else:
-        for term in (["x-terminal-emulator", "-e"], ["gnome-terminal", "--"], ["konsole", "-e"], ["xterm", "-e"]):
-            if shutil.which(term[0]):
-                subprocess.Popen([*term, *argv], env=env, cwd=cwd, start_new_session=True)
-                break
-        else:
-            raise ActionError("no terminal emulator found")
+    _spawn_terminal(argv, env, f"redline: {acct.name}", acct.env())
     return f"opened terminal: {' '.join(argv)} as {acct.name}"
 
 
@@ -676,6 +690,8 @@ def dispatch(action: str, args: dict) -> str:
             return tokens.command(str(args.get("arg", "")))
         except (RuntimeError, subprocess.TimeoutExpired) as e:
             raise ActionError(str(e)) from None
+    if action == "gemini-login":
+        return gemini_login()
     if action == "renew":
         return set_renews(args.get("name", ""), args.get("date", ""), prov)
     if action == "code":
