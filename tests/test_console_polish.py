@@ -73,11 +73,19 @@ def test_gemini_tab_rows_and_details(run_console_js):  # noqa: F811
       {name: "flash-lite", used_percent: 0, resets_at: future(6)}],
     extra: {project: "proj-123", models: {"gemini-2.5-pro": "60% left", "gemini-2.5-flash": "95% left"}}, ...changes});
   const claude = {...usage("c"), provider: "claude"};
-  // the tab shows only once there is a Gemini login
-  DATA = {fetched_at: 1, now: 1, usages: [claude], meta: {accounts: {}}};
+  // the tab is always there; with no login it says how to sign in and what was checked
+  DATA = {fetched_at: 1, now: 1, usages: [claude], meta: {accounts: {}, gemini: {cli: "C:\\npm\\gemini.cmd", client: true,
+    homes: [{path: "C:\\Users\\z\\.gemini", exists: true, creds: false, refresh_token: false, auth_type: "gemini-api-key"}]}}};
   TAB = "claude"; render();
   const tab = tabs.find(t => t.dataset.tab === "gemini");
-  assert.equal(tab.classList.contains("hide"), true);
+  assert.equal(tab.classList.contains("hide"), false);
+  setTab("gemini");
+  const empty = elements["#list"].innerHTML;
+  assert.match(empty, /没有找到 Gemini 登录/); assert.match(empty, /data-act="gemini-login"/);
+  assert.match(empty, /Gemini CLI：C:\\npm\\gemini\.cmd/);
+  assert.match(empty, /没有登录文件 oauth_creds\.json/);
+  assert.match(empty, /登录方式设成了 gemini-api-key/);
+  setTab("claude");
   DATA.usages = [claude, gem("me")]; render();
   assert.equal(tab.classList.contains("hide"), false);
   assert.equal(elements["#ngemini"].textContent, 1);
@@ -98,8 +106,15 @@ def test_gemini_tab_rows_and_details(run_console_js):  # noqa: F811
   assert.match(det, /gemini-2\.5-pro 60% left · gemini-2\.5-flash 95% left/);
   // a failed read: what to do, in the Gemini CLI; retry, never a login from here
   const bad = row(gem("me", {ok: false, windows: [], error: "access token expired; run `gemini` once to renew it"}), null);
-  assert.match(bad, /登录已过期 · 在终端运行一次 gemini/);
-  assert.match(bad, /data-act="retry"/); assert.doesNotMatch(bad, /data-act="(login|wake1)"|⟳ renew/);
+  assert.match(bad, /登录已过期 · 点 登录 运行一次 gemini/);
+  assert.match(bad, /data-act="retry"/); assert.match(bad, /data-act="gemini-login"/);
+  assert.doesNotMatch(bad, /data-act="(login|wake1)"|⟳ renew/);
+  // the whole reason in the details, Google's words included, with what was checked
+  const why = "the quota endpoint refused this login (HTTP 403) (PERMISSION_DENIED: Cloud AI Companion API has not been used)";
+  const det2 = details(gem("me", {ok: false, windows: [], error: why}));
+  assert.match(det2, /PERMISSION_DENIED: Cloud AI Companion API has not been used/);
+  assert.match(det2, /<span>checked<\/span>/);
+  assert.match(row(gem("me", {ok: false, windows: [], error: why}), null), /额度接口拒绝了这个登录（403）/);
   // claude rows are unchanged by it
   setTab("claude");
   assert.equal(elements["#plus"].classList.contains("hide"), false);

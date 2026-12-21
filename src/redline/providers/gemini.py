@@ -63,7 +63,9 @@ def homes() -> list[Path]:
     except Exception:
         listed = None
     if not isinstance(listed, list) or not listed:
-        listed = [DEFAULT_HOME]
+        # the Gemini CLI keeps its dir under GEMINI_CLI_HOME when that is set, else the user's home
+        env_home = os.environ.get("GEMINI_CLI_HOME")
+        listed = [str(Path(env_home) / ".gemini")] if env_home else [DEFAULT_HOME]
     out, seen = [], set()
     for p in listed:
         if not isinstance(p, str) or not p.strip():
@@ -131,7 +133,7 @@ def _cli_files() -> list[Path]:
     """Files of the installed Gemini CLI that define its OAuth client (older builds: oauth2.js;
     newer ones bundle everything into bundle/gemini.js)."""
     roots: list[Path] = []
-    exe = shutil.which("gemini")
+    exe = cli_path()
     if exe:
         p = Path(exe).resolve()
         for parent in [p.parent, *p.parents][:6]:
@@ -166,6 +168,17 @@ def _cli_files() -> list[Path]:
         for f in chunks:
             add(f)
     return out
+
+
+def cli_path() -> str | None:
+    """The installed `gemini`: on PATH, on the PATH a new program would get (the tray can run with
+    a stale one after autostart or an update), or in the usual npm / pnpm / nvm / volta places."""
+    try:
+        from ..clis import find_cli
+
+        return find_cli("gemini")
+    except Exception:
+        return shutil.which("gemini")
 
 
 def oauth_client() -> tuple[str, str] | None:
@@ -217,8 +230,9 @@ def access_token(creds: dict) -> str:
             "grant_type": "refresh_token", "refresh_token": rt, "client_id": client[0], "client_secret": client[1]})
     except HTTPStatusError as e:
         if e.status in (400, 401) and "invalid_grant" in e.body:
-            raise ProviderError("the Gemini login was revoked; run `gemini` and log in again") from None
-        raise ProviderError(f"renewing the Gemini token failed (HTTP {e.status})") from None
+            raise ProviderError("the Gemini login was revoked or has expired; run `gemini` and log in again") from None
+        why = google_error(e)
+        raise ProviderError(f"renewing the Gemini token failed (HTTP {e.status}{': ' + why if why else ''})") from None
     new = resp.get("access_token")
     if not isinstance(new, str) or not new:
         raise ProviderError("renewing the Gemini token returned no access token")
@@ -240,6 +254,24 @@ def _headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}", "User-Agent": f"redline/{__version__}"}
 
 
+def google_error(e: HTTPStatusError) -> str:
+    """Google's own words for a refused request (its error message / status), never a token."""
+    try:
+        doc = json.loads(e.body or "{}")
+    except ValueError:
+        return ""
+    err = doc.get("error") if isinstance(doc, dict) else None
+    if isinstance(err, dict):
+        parts = [str(err.get("status") or ""), str(err.get("message") or "")]
+        return ": ".join(p for p in parts if p)[:200]
+    if isinstance(err, str):
+        return (err + (": " + str(doc.get("error_description")) if doc.get("error_description") else ""))[:200]
+    return ""
+
+
+_tier_errors: dict[str, str] = {}  # identity -> why loadCodeAssist failed last (shown if the quota fails too)
+
+
 def load_code_assist(key: str, token: str, now: float | None = None) -> dict:
     now = time.time() if now is None else now
     hit = _tiers.get(key)
@@ -253,8 +285,13 @@ def load_code_assist(key: str, token: str, now: float | None = None) -> dict:
         meta["duetProject"] = project
     try:
         doc = request_json("POST", LOAD_URL, headers=_headers(token), json_body=body) or {}
-    except ProviderError:
+    except HTTPStatusError as e:
+        _tier_errors[key] = f"loadCodeAssist HTTP {e.status}" + (f" ({google_error(e)})" if google_error(e) else "")
         return hit[1] if hit else {}
+    except ProviderError as e:
+        _tier_errors[key] = f"loadCodeAssist: {e}"
+        return hit[1] if hit else {}
+    _tier_errors.pop(key, None)
     _tiers[key] = (now, doc if isinstance(doc, dict) else {})
     return _tiers[key][1]
 
@@ -328,13 +365,17 @@ def fetch_usage(home: Path, name: str) -> Usage:
         try:
             doc = request_json("POST", QUOTA_URL, headers=_headers(token), json_body={"project": project} if project else {})
         except HTTPStatusError as e:
+            why = google_error(e)
+            tier_err = _tier_errors.get(key)
+            more = (f" ({why})" if why else "") + (f"; before that {tier_err}" if tier_err else "") + (
+                "" if project else "; no Code Assist project was found for this login")
             if e.status == 401:
-                raise ProviderError("unauthorized; run `gemini` once to renew the login") from None
+                raise ProviderError("unauthorized; run `gemini` once to renew the login" + more) from None
             if e.status == 403:
-                raise ProviderError("the quota endpoint refused this login (HTTP 403)") from None
+                raise ProviderError("the quota endpoint refused this login (HTTP 403)" + more) from None
             if e.status == 429:
-                raise ProviderError("rate limited by the quota endpoint") from None
-            raise ProviderError(f"HTTP {e.status} from the Gemini quota endpoint") from None
+                raise ProviderError("rate limited by the quota endpoint" + more) from None
+            raise ProviderError(f"HTTP {e.status} from the Gemini quota endpoint" + more) from None
         windows, extra = parse_quota(doc)
         if project:
             extra["project"] = project
@@ -360,4 +401,46 @@ def collect(taken: set[str] | None = None) -> list[Usage]:
         name = name_for(home, email_of(home, creds if isinstance(creds, dict) else None), taken)
         taken.add(name)
         out.append(fetch_usage(home, name))
+    return out
+
+
+# ---------------------------------------------------------------- what was looked at (for the console)
+
+
+def _auth_type(home: Path) -> str | None:
+    """How the Gemini CLI was told to sign in (settings.json): "oauth-personal" is Login with Google;
+    an API key or Vertex AI login has no quota to read here."""
+    try:
+        doc = read_json(home / "settings.json")
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    sec = ((doc.get("security") or {}).get("auth") or {}) if isinstance(doc.get("security"), dict) else {}
+    v = sec.get("selectedType") if isinstance(sec, dict) else None
+    v = v or doc.get("selectedAuthType")
+    return v if isinstance(v, str) and v else None
+
+
+def diagnose() -> dict:
+    """Where redline looked for a Gemini login and what it found: paths and yes/no only, never a
+    token or a secret. Shown when there is no login, or next to a failed one."""
+    cli = cli_path()
+    out = {"cli": cli, "client": oauth_client() is not None, "homes": [],
+           "encrypted_storage": os.environ.get("GEMINI_FORCE_ENCRYPTED_FILE_STORAGE") == "true"}
+    for h in homes():
+        creds = None
+        try:
+            creds = read_json(h / "oauth_creds.json")
+        except (OSError, ValueError):
+            creds = "unreadable"
+        exp = creds.get("expiry_date") if isinstance(creds, dict) else None
+        out["homes"].append({
+            "path": str(h), "exists": h.is_dir(),
+            "creds": "unreadable" if creds == "unreadable" else bool(isinstance(creds, dict)),
+            "refresh_token": bool(isinstance(creds, dict) and creds.get("refresh_token")),
+            "expires_at": exp / 1000 if isinstance(exp, (int, float)) and exp > 1e11 else exp,
+            "email": email_of(h, creds if isinstance(creds, dict) else None),
+            "auth_type": _auth_type(h),
+        })
     return out

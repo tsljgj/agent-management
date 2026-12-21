@@ -213,12 +213,20 @@ class Monitor:
                     self.log("error", f"sync failed: {e}")
                     return
                 details, workspaces = console_details()
+                try:  # where a Gemini login was looked for and what was found (paths, yes/no)
+                    from .providers import gemini as _gem
+
+                    gem_diag = _gem.diagnose()
+                except Exception:
+                    gem_diag = None
                 # State changes happen under the lock, so a rename can't interleave with them.
                 with self._state_lock:
                     if details is not None:
                         self.meta["accounts"] = details
                     if workspaces is not None:
                         self.meta["workspaces"] = workspaces
+                    if gem_diag is not None:
+                        self.meta["gemini"] = gem_diag
                     # A rename during the fetch already moved the state; the usages were fetched
                     # under the old name and would bring it back (and re-alert) if published as is.
                     for old, new, provider in self._pending_renames:
