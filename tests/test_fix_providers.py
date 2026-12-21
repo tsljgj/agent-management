@@ -705,3 +705,40 @@ def test_claude_free_plan_rate_limited_says_it_has_no_claude_code(home, monkeypa
     u = fetch_usage(acct)
     assert not u.ok and u.plan == "free" and u.error == claude.NO_CLAUDE_CODE
     assert claude._usage_blocked  # the Retry-After still holds: a renewed subscription shows up after it
+
+
+def test_claude_403_of_another_kind_asks_the_profile_before_blaming_the_login(home, monkeypatch):
+    acct = Account("c", "claude", str(make_claude(home / "c")))
+    other = HTTPStatusError(403, '{"type":"error","error":{"type":"permission_error","message":"nope"}}', claude.USAGE_URL)
+    _plan_profile(monkeypatch, {"organization_type": "claude_free"}, usage=other)
+    u = fetch_usage(acct)
+    assert not u.ok and u.plan == "free" and u.error == claude.NO_CLAUDE_CODE  # no subscription, not a login
+    claude._profiles.clear()
+    _plan_profile(monkeypatch, {"organization_type": "claude_max", "rate_limit_tier": "default_claude_max_20x"}, usage=other)
+    u = fetch_usage(acct)
+    assert not u.ok and u.plan == "max 20x" and u.error == claude.REFUSED and "log in" not in u.error
+
+
+def test_claude_without_a_subscription_is_shown_as_such_even_when_its_token_lapsed(home, monkeypatch):
+    d = make_claude(home / "c")
+    creds = json.loads((d / ".credentials.json").read_text())
+    creds["claudeAiOauth"]["expiresAt"] = int((time.time() - 3600) * 1000)
+    (d / ".credentials.json").write_text(json.dumps(creds))
+    (d / ".claude.json").write_text(json.dumps({"oauthAccount": {
+        "emailAddress": "c@x.com", "organizationType": "claude_free"}}))
+    u = fetch_usage(Account("c", "claude", str(d)))  # no refresh: the token stays expired
+    assert not u.ok and u.plan == "free" and u.email == "c@x.com" and u.error == claude.NO_CLAUDE_CODE
+
+
+def test_claude_token_endpoint_refusing_a_plan_without_claude_code_is_no_login_problem(home, monkeypatch):
+    d = make_claude(home / "c")
+    creds = json.loads((d / ".credentials.json").read_text())
+    creds["claudeAiOauth"]["expiresAt"] = int((time.time() - 3600) * 1000)
+    (d / ".credentials.json").write_text(json.dumps(creds))
+
+    def fake(method, url, **kw):
+        raise HTTPStatusError(403, '{"error":{"error_code":"oauth_not_allowed_for_organization"}}', url)
+
+    monkeypatch.setattr(claude, "request_json", fake)
+    u = fetch_usage(Account("c", "claude", str(d)), refresh_tokens=True)
+    assert not u.ok and u.plan == "free" and u.error == claude.NO_CLAUDE_CODE

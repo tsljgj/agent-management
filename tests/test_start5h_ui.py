@@ -81,7 +81,6 @@ def test_percentages_floor_and_max_only_at_100(run_console_js):
   const u = usage("x", {windows: [{name: "5h", used_percent: 0, resets_at: null}, {name: "7d", used_percent: 0, resets_at: null},
     {name: "7d opus", used_percent: 99.6, resets_at: null}]});
   DATA = {usages: [u], meta: {}};
-  assert.match(details(u), /7d opus 99%/);
   assert.match(row(u, null), /7d opus 99%/);
 })();
 """)

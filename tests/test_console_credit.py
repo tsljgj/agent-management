@@ -39,9 +39,9 @@ IDENTITY = "a" * 64
 
 @pytest.fixture(autouse=True)
 def fresh_cache():
-    credit._cache.clear()
+    credit._cache.clear(); credit._subs.clear()
     yield
-    credit._cache.clear()
+    credit._cache.clear(); credit._subs.clear()
 
 
 def no_plan_credit():
@@ -474,3 +474,43 @@ def test_console_button_asks_the_server_to_connect(run_console_js):  # noqa: F81
   assert.deepEqual(calls, [{action: "console-connect", provider: "claude", name: "work"}]);
 })();
 """)
+
+
+# ---------------------------------------------------------------- the subscription's real end
+
+
+def test_subscription_period_end_is_read_when_the_session_can(monkeypatch):
+    assert credit.parse_subscription({"status": "active", "next_charge_date": "2027-01-05"})["ends_at"].startswith("2027-01-05T00:00")
+    assert credit.parse_subscription({"current_period_end": 1798000000, "cancel_at_period_end": True}) == {
+        "ends_at": "2026-12-23T04:26:40+00:00", "field": "current_period_end", "renews": False}
+    assert credit.parse_subscription({"status": "active"}) is None and credit.parse_subscription([]) is None
+    credit._subs.clear()
+    credit.save_session(IDENTITY, "sk", CONSOLE_ORG, CLAUDE_ORG)
+    urls = []
+
+    def fake(method, url, headers=None, **kw):
+        urls.append(url)
+        if url.endswith("/subscription_details"):
+            return {"current_period_end": "2027-01-05T14:03:22Z", "cancel_at_period_end": False}
+        return BALANCE
+
+    monkeypatch.setattr(credit, "request_json", fake)
+    u = credit.attach(Usage("w", "claude", True, plan="max 20x", identity_key=IDENTITY,
+                            renews_at="2026-09-14T19:22:50+00:00", renews_kind="start"))
+    assert (u.renews_at, u.renews_kind) == ("2027-01-05T14:03:22+00:00", "end")
+    assert any(CLAUDE_ORG in x for x in urls)
+
+
+def test_an_unreadable_subscription_leaves_the_estimate(monkeypatch):
+    credit._subs.clear()
+    credit.save_session(IDENTITY, "sk", CONSOLE_ORG, CLAUDE_ORG)
+
+    def fake(method, url, headers=None, **kw):
+        if url.endswith("/subscription_details"):
+            raise HTTPStatusError(404, "{}", url)
+        return BALANCE
+
+    monkeypatch.setattr(credit, "request_json", fake)
+    u = credit.attach(Usage("w", "claude", True, plan="max 20x", identity_key=IDENTITY,
+                            renews_at="2026-09-14T19:22:50+00:00", renews_kind="start"))
+    assert u.renews_kind == "start"

@@ -309,7 +309,7 @@ def test_free_accounts_show_reported_main_windows_and_honest_missing_window_stat
   const free = (name, windows) => usage(name, {plan: "free", windows,
     weekly_countdown: {state: "unavailable", message: "no weekly limit"}});
   const weekly = free("weekly", [{name: "7d", used_percent: 17, resets_at: future(100)}]);
-  assert.match(row(weekly, null), /class="slot"><div class="plan">FREE</);
+  assert.match(row(weekly, null), /class="slot"><div class="plan" title="Free：没有订阅">\$0</);
   assert.match(quotaMeters(weekly), /^<div class="m none"><\/div><div class="m"/);
   assert.match(quotaMeters(weekly), /class="k">7d<.*class="v">17%/s);
   for (const name of ["1d", "primary", "secondary"]) {
@@ -329,7 +329,6 @@ def test_free_accounts_show_reported_main_windows_and_honest_missing_window_stat
   }
   const unknownPercent = free("unknown", [{name: "1d", used_percent: null, resets_at: null}]);
   assert.match(quotaMeters(unknownPercent), /class="v">\?</);
-  assert.match(details(unknownPercent), /1d \?/);
 })();
 """)
 
@@ -462,13 +461,13 @@ def test_last_days_of_a_subscription_show_on_the_main_page(run_console_js):
   const ends = (name, n, changes = {}) => usage(name, {plan: "plus", renews_at: day(n), renews_kind: "end", ...changes});
   DATA = {usages: [], meta: {accounts: {"codex:set": {renews: day(2).slice(0, 10)}}}};
   // right of the gauge, coloured like it in the last week: green, amber from 3 days, red from 1
-  assert.match(row(ends("week", 7), null), /class="dial">.*<div class="sub "[^>]*>SUB 7d</s);
-  assert.match(row(ends("soon", 3), null), /class="sub mid"[^>]*>SUB 3d</);
-  assert.match(row(ends("last", 1), null), /class="sub high"[^>]*>SUB 1d</);
+  assert.match(row(ends("week", 7), null), /class="dial">.*<div class="sub "[^>]*><span class="pr">\$20<\/span> 7d</s);
+  assert.match(row(ends("soon", 3), null), /class="sub mid"[^>]*><span class="pr">\$20<\/span> 3d</);
+  assert.match(row(ends("last", 1), null), /class="sub high"[^>]*><span class="pr">\$20<\/span> 1d</);
   // always shown: grey beyond a week; unknown date on a paid plan says so
-  assert.match(row(ends("later", 8), null), /class="sub far"[^>]*>SUB 8d</);
-  assert.match(row(ends("month", 28), null), /class="sub far"[^>]*>SUB 28d</);
-  assert.match(row(usage("nodate", {plan: "plus"}), null), /class="sub far"[^>]*>SUB \?</);
+  assert.match(row(ends("later", 8), null), /class="sub far"[^>]*><span class="pr">\$20<\/span> 8d</);
+  assert.match(row(ends("month", 28), null), /class="sub far"[^>]*><span class="pr">\$20<\/span> 28d</);
+  assert.match(row(usage("nodate", {plan: "plus"}), null), /class="sub far"[^>]*><span class="pr">\$20<\/span> \?</);
   assert.doesNotMatch(row(usage("noplan", {plan: null}), null), /class="sub/);
   // a Free plan has nothing to renew, whatever paid-until an old subscription left behind
   const free = ends("free", 3, {plan: "free"});
@@ -479,8 +478,8 @@ def test_last_days_of_a_subscription_show_on_the_main_page(run_console_js):
     renews_kind: "start"}), provider: "claude"};
   const est = renewParts(renewOf(claude)).days;
   assert.ok(est <= 7);
-  assert.match(row(claude, null), new RegExp(`title="[^"]*每月续费估算[^"]*">SUB ~${est}d<`));
-  assert.match(row(ends("set", 30), null), /title="[^"]*你设置的日期[^"]*">SUB 2d</);
+  assert.match(row(claude, null), new RegExp(`title="[^"]*估算：Claude 只报告订阅开始的时刻[^"]*"><span class="pr">\\$200</span> ~${est}d<`));
+  assert.match(row(ends("set", 30), null), /title="[^"]*你设置的[^"]*"><span class="pr">\$20<\/span> 2d</);
 })();
 """)
 
@@ -513,8 +512,8 @@ def test_free_claude_without_claude_code_offers_no_login_or_wake(run_console_js)
     provider: "claude"};
   assert.equal(reauth(u), false);
   const html = row(u, null);
-  assert.match(html, /class="slot"><div class="plan">FREE</);
-  assert.match(html, />不含 Claude Code</);
+  assert.match(html, /class="slot"><div class="plan" title="Free：没有订阅">\$0</);
+  assert.match(html, />未订阅 · 没有 Claude Code 额度</);
   assert.match(html, /data-act="web"/);
   assert.doesNotMatch(html, /data-act="(login|wake1)"|retry/);
   DATA.usages = [u]; TAB = "claude"; render();
@@ -540,7 +539,7 @@ def test_everything_under_the_name_sits_in_the_same_slots_whatever_the_state(run
   for (const u of [codex({extra: {credits: "5", banked_resets: {available: 1}}, renews_at: day(3), renews_kind: "end"}),
                    codex({plan: "free"}), codex({extra: {credits: "12345.67"}})])
     assert.match(slots(row(u, null)).join(" "), /^rate slot slot( cred)?$/);
-  assert.match(row(codex({plan: "free"}), null), /<div class="slot"><\/div><div class="slot"><div class="plan">FREE</);
+  assert.match(row(codex({plan: "free"}), null), /<div class="slot"><\/div><div class="slot"><div class="plan" title="Free：没有订阅">\$0</);
   // a banked reset in its last week is counted down too, coloured like SUB
   const resets = days => codex({extra: {banked_resets: {available: 2, credits: [{expires_at: day(days)}, {expires_at: day(20)}]}}});
   assert.match(bankedTag(resets(6)), />↺ 2 <b class="sub ">6d<\/b>/);

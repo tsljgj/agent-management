@@ -532,9 +532,9 @@ class TrayApp:
             if isinstance(hw.get("x"), int) and isinstance(hw.get("y"), int):
                 # restarted by an update: reopen where it was (kept on screen)
                 return min(max(0, hw["x"]), max(0, s.width - w)), min(max(0, hw["y"]), max(0, s.height - h))
-            # first open: by the tray, at the right, with its top high enough that the height can
-            # follow the content downward (the top edge stays put) without leaving the screen
-            return max(0, s.width - w - 12), max(0, min(s.height - h - 60, s.height - 60 - self.max_height()))
+            # first open: centred, a little below the middle (its middle at 55% of the screen); the
+            # page caps the height it asks for at the screen's bottom, so it can still grow downward
+            return max(0, (s.width - w) // 2), max(0, min(int(s.height * 0.55 - h / 2), s.height - h - 48))
         except Exception:
             return None, None
 

@@ -122,7 +122,16 @@ def parse_usage(doc: dict) -> tuple[list[Window], dict]:
     rl = doc.get("rate_limit")
     if isinstance(rl, dict) and rl.get("limit_reached"):
         extra["status"] = "LIMIT REACHED"
+    if isinstance(rl, dict) and (rl.get("limit_reached") is False or rl.get("allowed") is True):
+        # The percentage is rounded: 100 while Codex still says the limit is not reached means
+        # "99 and up", still usable (the user saw it, 2026-12). Kept just under full, not MAX.
+        for w in windows:
+            if w.used_percent is not None and w.used_percent >= 100:
+                w.used_percent = AT_CAP
     return windows, extra
+
+
+AT_CAP = 99.9
 
 
 def _num(v) -> float | None:

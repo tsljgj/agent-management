@@ -136,6 +136,14 @@ def account_details() -> dict[str, dict]:
             "renews": a.renews,
             "shared_quota_with": peers.get(a.key, []),
         }
+    try:  # Gemini logins are not accounts; only the date you set for one is kept
+        from .config import load_settings
+
+        for name, when in (load_settings().get("gemini_renews") or {}).items():
+            if isinstance(name, str) and isinstance(when, str):
+                out[f"gemini:{name}"] = {"renews": when}
+    except Exception:
+        pass
     return out
 
 
@@ -384,25 +392,46 @@ def bind(name: str, spec: str, provider: str | None = None) -> str:
     return f"{name} -> {prof.spec} “{prof.name}” {prof.email}"
 
 
+def _renew_value(value: str) -> str:
+    """"2026-12-28" or "2026-12-28 14:03[:22]" (local time) -> stored as typed, normalised."""
+    from datetime import date, datetime
+
+    v = value.strip().replace("T", " ")
+    try:
+        if " " in v:
+            return datetime.fromisoformat(v).replace(microsecond=0).isoformat()
+        return date.fromisoformat(v).isoformat()
+    except ValueError:
+        raise ActionError(f"not a date: {value!r} (use YYYY-MM-DD or YYYY-MM-DD HH:MM)") from None
+
+
 @_edits_config
 def set_renews(name: str, value: str, provider: str | None = None) -> str:
-    """Remember the day this subscription renews/ends (the console rolls it on by months)."""
-    from datetime import date
+    """Remember when this subscription renews/ends (a date, or a date and a time)."""
+    value = (value or "").strip()
+    clear = value in ("", "-", "none", "auto")
+    if name.startswith("gemini:"):
+        provider, name = "gemini", name.split(":", 1)[1]
+    if provider == "gemini":  # Gemini logins are not accounts: their dates live in the settings
+        from .config import load_settings, save_setting
 
+        dates = dict(load_settings().get("gemini_renews") or {})
+        if clear:
+            dates.pop(name, None)
+        else:
+            dates[name] = _renew_value(value)
+        save_setting("gemini_renews", dates)
+        return f"{name}: " + ("renewal date cleared" if clear else f"renews {dates[name]}")
     accounts = load_accounts()
     try:
         acct = find_account(accounts, name, provider)
     except KeyError as e:
         raise ActionError(e.args[0]) from None
-    value = (value or "").strip()
-    if value in ("", "-", "none", "auto"):
+    if clear:
         acct.renews = ""
         save_accounts(accounts)
         return f"{acct.name}: renewal date back to what {acct.provider} reports"
-    try:
-        acct.renews = date.fromisoformat(value).isoformat()
-    except ValueError:
-        raise ActionError(f"not a date: {value!r} (use YYYY-MM-DD)") from None
+    acct.renews = _renew_value(value)
     save_accounts(accounts)
     return f"{acct.name}: renews {acct.renews}"
 

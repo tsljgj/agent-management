@@ -147,12 +147,24 @@ def _cli_files() -> list[Path]:
         "@google/gemini-cli-core/dist/src/code_assist/oauth2.js",
     ]
     out, seen = [], set()
+
+    def add(f: Path) -> None:
+        if str(f) not in seen:
+            seen.add(str(f))
+            out.append(f)
+
     for r in roots:
         for x in rel:
-            f = r / x
-            if str(f) not in seen:
-                seen.add(str(f))
-                out.append(f)
+            add(r / x)
+        # Since about 0.60 the CLI's bundle is split into bundle/chunk-*.js; the OAuth client is
+        # defined in one of the chunks, not in gemini.js (checked on 0.74.1: four chunks define it).
+        bundle = r / "@google/gemini-cli/bundle"
+        try:
+            chunks = sorted(bundle.glob("chunk-*.js")) if bundle.is_dir() else []
+        except OSError:
+            chunks = []
+        for f in chunks:
+            add(f)
     return out
 
 

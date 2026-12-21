@@ -676,15 +676,16 @@ def test_fit_holds_the_top_edge_and_a_height_set_by_hand_wins(monkeypatch):
     assert calls == [(600, 640, 9)]
 
 
-def test_first_open_leaves_room_below_for_the_height_to_grow(monkeypatch):
+def test_first_open_is_centred_a_little_below_the_middle(monkeypatch):
     app = _bare_app()
     app._handoff_window = {}
     app.screen_height = lambda: 1080
     screen = types.SimpleNamespace(width=1920, height=1080)
     app.webview = types.SimpleNamespace(screens=[screen])
     x, y = app._position(520, 300)
-    assert x == 1920 - 520 - 12
-    assert y + app.max_height() <= 1080 - 60       # grown to the most, it still ends above the taskbar
+    assert x == (1920 - 520) // 2                  # centred, not by the tray at the right
+    assert y + 150 == int(1080 * 0.55)             # its middle a little below the screen's
+    assert app._position(520, 1000)[1] == 32       # a tall one still ends above the taskbar
     # restarted by an update: it reopens where it was
     app._handoff_window = {"x": 200, "y": 150}
     assert app._position(520, 300) == (200, 150)
