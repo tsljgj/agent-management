@@ -16,7 +16,7 @@ def test_start_control_only_on_an_idle_5h_with_weekly_left(run_console_js):
   DATA = {usages: [], meta: {}}; TAB = "claude";
   const idle = claude();
   assert.equal(canStart5h(idle), true);
-  assert.match(row(idle, null), /idle<button class="act go" data-act="start-5h" title="开始计时">▶<\/button>/);
+  assert.match(row(idle, null), /idle<button class="act go" data-act="start-5h" title="开始计时">▶ 开始<\/button>/);
   assert.equal(row(idle, null).match(/data-act="start-5h"/g).length, 1);   // one entry point
   const week = (p) => claude("w", {windows: [{name: "5h", used_percent: 0, resets_at: null}, {name: "7d", used_percent: p, resets_at: future(9)}]});
   assert.match(row(week(99.6), null), START);          // 99.6% is not spent
