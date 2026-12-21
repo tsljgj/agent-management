@@ -5,21 +5,30 @@ from __future__ import annotations
 from test_countdown_ui import run_console_js  # noqa: F401  (the console's JS harness)
 
 
-def test_gauge_gives_every_level_an_equal_share_and_pins_past_ten(run_console_js):  # noqa: F811
+def test_gauge_full_scale_is_a_5h_window_in_an_hour_or_a_week_in_12_hours(run_console_js):  # noqa: F811
     run_console_js(r"""
 (() => {
-  assert.deepEqual(GAUGE_TICKS, [0.5, 1.25, 2.5, 5]);
-  const f = p => Math.round(gaugeFrac(p) * 1000) / 1000;
-  assert.deepEqual([0, 0.5, 1.25, 2.5, 5, 10, 40].map(f), [0, 0.2, 0.4, 0.6, 0.8, 1, 1]);
-  assert.equal(f(-1), 0); assert.equal(f(undefined), 0);
-  assert.ok(f(3.75) > f(2.5) && f(3.75) < f(5));   // inside a level: linear
-  // the level is the class the colour comes from; the tip says when the window runs out
-  const u = {...usage("a"), provider: "claude",
-    rate: {level: "burn", per_hour: 120, pace: 6, window: "5h", full_in: 1800}};
-  const tag = rateTag(u);
-  assert.match(tag, /^<div class="rate burn"/);
-  assert.match(tag, /burn: 5h window filling at 120%\/h over the last 30 min \(6x pace\) · at this rate it runs out in 30m/);
-  assert.equal((gauge(gaugeFrac(6)).match(/class="sg on"/g) || []).length, 13);   // 0.84 of 15 segments
+  assert.deepEqual(GAUGE_TICKS, [0.2, 0.4, 0.6, 0.8]);
+  assert.equal(fullScale("5h"), 100); assert.ok(Math.abs(fullScale("7d") - 100 / 12) < 1e-9);
+  const acct = rate => ({...usage("a"), provider: "claude",
+    windows: [{name: "5h", used_percent: 30, resets_at: null}, {name: "7d", used_percent: 50, resets_at: null}], rate});
+  // 5h at 50 %/h: half of full scale (the 5h window gone in 1 hour) -> high; the label is the time left
+  const half = acct({per_hour: 50, window: "5h", full_in: 5040, week: {per_hour: 1, full_in: 180000}, limit: "5h", empty_in: 5040});
+  let tag = rateTag(half);
+  assert.match(tag, /^<div class="rate high"/);
+  assert.match(tag, /<b class="t">1h 24m<\/b>/);
+  assert.match(tag, /5h 50%\/h = 50% of full scale \(5h used up in 1 hour\), lasts 1h 24m at this rate/);
+  assert.equal((tag.match(/class="sg on"/g) || []).length, 8);   // half of 15 segments
+  // fifths of the scale
+  const lvl = ph => (rateTag(acct({per_hour: ph, window: "5h", full_in: 3600, limit: "5h", empty_in: 3600})).match(/class="rate (\w+)/) || [])[1];
+  assert.deepEqual([5, 25, 45, 65, 85, 100, 300].map(lvl), ["low", "mid", "high", "hot", "burn", "boom", "boom"]);
+  // at or past full scale: MAX, needle pinned, the dial breathes; under half an hour left a little quicker
+  tag = rateTag(acct({per_hour: 120, window: "5h", full_in: 2400, limit: "5h", empty_in: 2400}));
+  assert.match(tag, /^<div class="rate boom l2"/); assert.match(tag, /<b class="t">40m<\/b>/);
+  assert.match(rateTag(acct({per_hour: 120, window: "5h", full_in: 1200, limit: "5h", empty_in: 1200})), /^<div class="rate boom l3"/);
+  // nothing used lately: idle, unlit
+  tag = rateTag(acct({per_hour: 0, window: "5h", week: {per_hour: 0}}));
+  assert.match(tag, /^<div class="rate idle"/); assert.match(tag, /<b>idle<\/b>/);
 })();
 """)
 
@@ -41,10 +50,11 @@ def test_used_in_is_one_line_with_the_rest_behind_a_count(run_console_js):  # no
   // the terminal button is gone; rename and remove stay
   assert.doesNotMatch(html, /data-act="jack"|terminal/);
   assert.match(html, /data-act="rename"/); assert.match(html, /data-act="del"/);
-  // 5h and 7d share a line; plan, login and Chrome profile are one quiet line at the top
-  assert.match(html, /<div><span>5h ↻<\/span><b class="" title="not started">not started<\/b><\/div><div><span>7d ↻<\/span>/);
-  assert.match(html, /^<div class="det"><div class="wide dhead"><b title="max 20x · Chrome Work">max 20x · Chrome Work<\/b><\/div>/);
-  assert.match(html, /<div class="gap"><span>renews<\/span>/);
+  // a quiet line with the login and Chrome profile; then the plan and what it costs, and when it ends
+  assert.match(html, /^<div class="det"><div class="wide dhead"><b title="Chrome Work">Chrome Work<\/b><\/div>/);
+  assert.match(html, /<span>plan<\/span><b class="acc" title="max 20x · \$200\/月（公开标价）">Max 20x · \$200 \/ 月<\/b>/);
+  assert.match(html, /<span>到期<\/span>/);
+  assert.doesNotMatch(html, /5h ↻|7d ↻|<span>limits<\/span>|<span>expect<\/span>/);   // the card already shows these
   assert.doesNotMatch(html, /<span>(chrome|account)<\/span>/);
   // no projects: no row
   DATA.meta.accounts["claude:a"].projects = [];
@@ -80,10 +90,11 @@ def test_gemini_tab_rows_and_details(run_console_js):  # noqa: F811
   assert.match(html, /class="acct gemini/);
   assert.match(html, /<span class="k">pro<\/span>/); assert.match(html, /<span class="k">flash<\/span>/);
   assert.doesNotMatch(html, /flash-lite<\/span>/);
-  assert.match(html, /<div class="plan">AI PRO<\/div>/);
+  assert.match(html, /<span class="pr">\$19\.99<\/span> \?<\/div>/);   // what it costs; when it ends is not reported
   assert.doesNotMatch(html, /class="rate|data-act="(login|wake1|console|rename|del|jack)"/);
   const det = details(gem("me"));
-  assert.match(det, /me@gmail\.com · ai pro/); assert.match(det, /proj-123/);
+  assert.match(det, /me@gmail\.com/); assert.match(det, /AI Pro · \$19\.99 \/ 月/); assert.match(det, /proj-123/);
+  assert.match(det, /data-act="renew"/);
   assert.match(det, /gemini-2\.5-pro 60% left · gemini-2\.5-flash 95% left/);
   // a failed read: what to do, in the Gemini CLI; retry, never a login from here
   const bad = row(gem("me", {ok: false, windows: [], error: "access token expired; run `gemini` once to renew it"}), null);
@@ -92,9 +103,10 @@ def test_gemini_tab_rows_and_details(run_console_js):  # noqa: F811
   // claude rows are unchanged by it
   setTab("claude");
   assert.equal(elements["#plus"].classList.contains("hide"), false);
-  // plans stays claude + codex
+  // plans has Gemini too, by what it costs
   setTab("plans");
-  assert.doesNotMatch(elements["#list"].innerHTML, /GEMINI/);
+  assert.match(elements["#list"].innerHTML, /GEMINI<span>1<\/span>/);
+  assert.match(elements["#list"].innerHTML, /data-prov="gemini" data-name="me"[\s\S]*?\$19\.99/);
 })();
 """)
 
@@ -130,15 +142,15 @@ def test_used_up_accounts_say_when_they_are_back_and_usable_ones_are_marked(run_
     {name: "7d", used_percent: 50, resets_at: future(50)},
     {name: "weekly weekly_all", used_percent: 50.4, resets_at: future(50)},
     {name: "weekly Fable", used_percent: 100, resets_at: future(50)}]);
-  const det = details(named);
-  assert.match(det, /<span>limits<\/span><b class="" title="7d Fable used up">7d Fable used up<\/b>/);   // the all-models copy of 7d is left out
-  assert.doesNotMatch(det, /weekly_all|class="red"/);
+  const card = row(named, null);
+  assert.match(card, /<div class="mx"><div class="m max alt"[^>]*><span class="k">Fable<\/span>/);   // a line of its own on the card
+  assert.doesNotMatch(card, /All models/);                                             // the all-models copy of 7d is left out
   assert.equal(niceName("weekly weekly_all"), "7d all models");
   assert.equal(niceName("weekly Fable"), "7d Fable");
   assert.equal(niceName("seven_day_opus"), "seven day opus");
   // a weekly-all limit that differs from 7d stays, by its name
   named.windows[2].used_percent = 80;
-  assert.match(details(named), /7d all models 80%/);
+  assert.match(row(named, null), /<span class="k">All models<\/span>[\s\S]*?80%/);
   // a codex account with a spent primary window is blocked too; gemini never is
   const cx = {...usage("cx"), provider: "codex", windows: [{name: "primary", used_percent: 100, resets_at: future(3)}]};
   assert.ok(blockedOf(cx));
@@ -150,16 +162,25 @@ def test_used_up_accounts_say_when_they_are_back_and_usable_ones_are_marked(run_
 """)
 
 
-def test_only_the_logo_and_the_empty_gap_move_the_window():
+def test_the_whole_header_moves_the_window_but_never_from_a_button(run_console_js):  # noqa: F811
     from pathlib import Path
 
     html = (Path(__file__).parents[1] / "src" / "redline" / "assets" / "console.html").read_text(encoding="utf-8")
     head = html.split("<header", 1)[1].split("</header>", 1)[0]
-    assert head.startswith(' id="top">')            # the header itself is not a drag region
-    assert '<div class="logo pywebview-drag-region">' in head
-    assert '<div class="sp pywebview-drag-region">' in head
-    assert head.count("pywebview-drag-region") == 2  # so no tab or header button can drag the window
-    assert "move_to" not in html                     # no hand-rolled window drag
+    assert head.startswith(' id="top" class="pywebview-drag-region">')   # the whole bar
+    assert head.count("pywebview-drag-region") == 1
+    assert "move_to" not in html                                           # pywebview's own drag, no hand-rolled one
+    run_console_js(r"""
+(() => {
+  const h = elements["header"], down = h.listeners.mousedown[0];
+  let stopped = 0;
+  const ev = target => ({target, stopPropagation() { stopped++; }});
+  down(ev({closest: sel => /button/.test(sel) ? {} : null}));   // a press on a tab or a button: not passed on
+  assert.equal(stopped, 1);
+  down(ev({closest: () => null}));                              // the bar itself: pywebview drags
+  assert.equal(stopped, 1);
+})();
+""")
 
 
 def test_height_follows_the_content_downward_and_stops_at_the_screen_bottom(run_console_js):  # noqa: F811
@@ -259,65 +280,79 @@ def test_an_edge_drag_ends_when_the_mouse_is_already_up(run_console_js):  # noqa
 """)
 
 
-def test_the_gauge_blows_when_the_week_goes_far_faster_than_expected(run_console_js):  # noqa: F811
+def test_the_limit_that_runs_out_first_drives_the_gauge_and_a_used_up_limit_sits_still(run_console_js):  # noqa: F811
     run_console_js(r"""
 (() => {
-  const mem = {}; localStorage = {getItem: k => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; }};
-  const acct = (rate, windows) => ({...usage("a"), provider: "claude",
-    windows: windows || [{name: "5h", used_percent: 30, resets_at: null}, {name: "7d", used_percent: 50, resets_at: null}], rate});
-  // expected 2 days (the default): the week should fill at 100/48 = 2.08 %/h; 1.5x that = 3.125 %/h
-  const calm = acct({level: "mid", per_hour: 10, pace: 0.5, window: "5h", full_in: 25200,
-    week: {per_hour: 2, pace: 3.36, full_in: 90000}, limit: "5h", empty_in: 25200});
-  assert.match(rateTag(calm), /^<div class="rate mid"/);
-  // 3.2 %/h on the week: 1.54x -> it blows, and says when the nearest limit runs out instead of a level
-  const fast = acct({level: "high", per_hour: 30, pace: 1.5, window: "5h", full_in: 8400,
-    week: {per_hour: 3.2, pace: 5.38, full_in: 56250}, limit: "5h", empty_in: 8400});
-  let tag = rateTag(fast);
-  assert.match(tag, /^<div class="rate boom l2"/);      // 2 h 20 m left: the middle intensity
-  assert.match(tag, /<b>2h 20m<\/b>/);
-  assert.ok(!/class="spk"/.test(tag));                   // no sparks: one quiet effect only
-  assert.match(tag, /1\.5x faster than &quot;lasts 2d&quot;/);
-  assert.ok(!/<b>high<\/b>/.test(tag));
-  // the sooner it runs out, the harder it goes
-  tag = rateTag({...fast, rate: {...fast.rate, empty_in: 1800}});
-  assert.match(tag, /^<div class="rate boom l3"/);
-  tag = rateTag({...fast, rate: {...fast.rate, empty_in: 20 * 3600}});
-  assert.match(tag, /^<div class="rate boom l1"/);
-  // expecting 1 day: 3.2 %/h is 0.77x -> no boom; the 5h level shows again
-  setExpect(["1d"]);
-  assert.match(rateTag(fast), /^<div class="rate high"/);
-  // one account can have its own: 3 days for this one
-  setExpect(["claude:a", "3d"]);
-  assert.match(rateTag(fast), /^<div class="rate boom/);
-  assert.equal(expectDays({provider: "claude", account: "b"}), 1);
-  setExpect(["claude:a", "-"]);
-  assert.equal(expectDays(fast), 1);
-  setExpect(["-"]);
-  assert.equal(expectDays(fast), 2);
+  const base = {...usage("a"), provider: "claude",
+    windows: [{name: "5h", used_percent: 10, resets_at: null}, {name: "7d", used_percent: 95, resets_at: null}]};
+  // the 5h window is quiet, but only 5% of the week is left: the week decides, against 12 hours for a whole week
+  const u = {...base, rate: {per_hour: 5, window: "5h", full_in: 64800,
+    week: {per_hour: 2.5, full_in: 7200}, limit: "7d", empty_in: 7200}};
+  const tag = rateTag(u);
+  assert.match(tag, /^<div class="rate mid"/);            // 2.5 %/h of 8.33 %/h = 30%
+  assert.match(tag, /<b class="t">2h 00m<\/b>/);
+  assert.match(tag, /7d 2\.5%\/h = 30% of full scale \(the whole 7d used up in 12 hours\)/);
+  assert.match(tag, / · 5h 5%\/h = 5% of full scale/);   // the other window, in the tip
+  // a week going at 9 %/h is past full scale: MAX
+  assert.match(rateTag({...u, rate: {...u.rate, week: {per_hour: 9, full_in: 2000}, empty_in: 2000}}), /^<div class="rate boom/);
+  // a limit already used up: nothing left to watch, so a still, unlit dial and OUT
+  const dead = {...base, windows: [{name: "5h", used_percent: 100, resets_at: future(1)}, {name: "7d", used_percent: 60, resets_at: null}],
+    rate: {per_hour: 200, window: "5h", week: {per_hour: 9}}};
+  const d = rateTag(dead);
+  assert.match(d, /^<div class="rate dead"/);
+  assert.match(d, /<b>OUT<\/b>/);
+  assert.ok(!/class="sg on"|class="spk"|smk/.test(d), d);
+  assert.match(d, /5h at MAX, resets in/);
+  // the API's 100% reads 99%, still usable: no MAX, no OUT
+  const cap = {...base, windows: [{name: "5h", used_percent: 99.9, resets_at: future(1)}, {name: "7d", used_percent: 60, resets_at: null}]};
+  assert.equal(blockedOf(cap), null);
+  assert.match(row(cap, null), /<span class="v">99%<\/span>/);
+  assert.match(row(cap, null), /in fact 99 and up, usually still usable/);
 })();
 """)
 
 
-def test_when_the_week_runs_out_first_it_sets_the_level_and_a_used_up_limit_sits_still(run_console_js):  # noqa: F811
+def test_no_subscription_is_shown_as_such_not_as_a_login(run_console_js):  # noqa: F811
     run_console_js(r"""
 (() => {
-  localStorage = {getItem: () => null, setItem() {}};
-  const base = {...usage("a"), provider: "claude",
-    windows: [{name: "5h", used_percent: 10, resets_at: null}, {name: "7d", used_percent: 95, resets_at: null}]};
-  // the 5h window is quiet (low), but only 5% of the week is left: the week decides, against "lasts 2d"
-  const u = {...base, rate: {level: "low", per_hour: 5, pace: 0.25, window: "5h", full_in: 64800,
-    week: {per_hour: 2.5, pace: 4.2, full_in: 7200}, limit: "7d", empty_in: 7200}};
-  const tag = rateTag(u);
-  assert.match(tag, /^<div class="rate hot"/);           // 2.5 %/h = 1.2x of 2.08 %/h: hot, short of a blow-up
-  assert.match(tag, /the week runs out first, in 2h 00m/);
-  assert.match(tag, /7d 2\.5%\/h/);
-  // a limit already at MAX: nothing left to watch, so a still, unlit dial and OUT
-  const dead = {...base, windows: [{name: "5h", used_percent: 100, resets_at: future(1)}, {name: "7d", used_percent: 60, resets_at: null}],
-    rate: {level: "burn", per_hour: 200, pace: 10, window: "5h", week: {per_hour: 9, pace: 15}}};
-  const d = rateTag(dead);
-  assert.match(d, /^<div class="rate dead"/);
-  assert.match(d, /<b>OUT<\/b>/);
-  assert.ok(!/class="sg on"|class="spk"|smk/.test(d), d);   // nothing lit, no sparks or smoke
-  assert.match(d, /5h at MAX, resets in/);
+  const free = {...usage("f"), provider: "claude", ok: false, plan: "free", windows: [], email: "f@x.com",
+    error: "Claude Code is not included in this plan; the usage endpoint says OAuth is not allowed for this organization (subscribe to Pro or Max to use it)"};
+  DATA = {now: 1, usages: [free], meta: {accounts: {}}};
+  const r = row(free, null);
+  assert.match(r, /未订阅 · 没有 Claude Code 额度/);
+  assert.doesNotMatch(r, /data-act="login"|login ›/);
+  assert.equal(needsLogin(free), false); assert.equal(reauth(free), false);
+  assert.match(r, /<div class="plan" title="Free：没有订阅">\$0<\/div>/);
+  assert.match(details(free), /f@x\.com/);
+  assert.match(details(free), /没有订阅/);
+})();
+""")
+
+
+def test_the_end_of_a_subscription_is_shown_to_the_second_and_an_estimate_says_so(run_console_js):  # noqa: F811
+    run_console_js(r"""
+(() => {
+  const at = new Date(Date.now() + 5 * 864e5 + 3723e3);
+  const cx = {...usage("c"), provider: "codex", plan: "plus", renews_at: at.toISOString(), renews_kind: "end"};
+  DATA = {now: 1, usages: [cx], meta: {accounts: {}}};
+  let det = details(cx);
+  assert.match(det, /<span>到期<\/span>/);
+  assert.ok(det.includes(esc(exactTime(at))), det);              // the moment itself, seconds included
+  assert.match(exactTime(at), /:\d\d:\d\d/);
+  assert.match(det, /Codex 报告/);
+  assert.match(renewTag(cx), /<span class="pr">\$20<\/span> 5d/);
+  // Claude only says when it began: rolled forward, and called an estimate
+  const cl = {...usage("k"), provider: "claude", plan: "max 5x", renews_at: "2025-03-12T09:00:00+00:00", renews_kind: "start"};
+  det = details(cl);
+  assert.match(det, /<span>到期（估算）<\/span>/); assert.match(det, /（估算）/);
+  assert.match(det, /估算：Claude 只报告订阅开始的时刻/);
+  assert.match(renewTag(cl), /\$100<\/span> ~\d+d/);
+  // a time you set wins, to the minute
+  DATA.meta.accounts["claude:k"] = {renews: "2099-01-02T14:03:00"};
+  assert.match(details(cl), /你设置的/);
+  assert.ok(details(cl).includes(esc(exactTime(new Date("2099-01-02T14:03:00")))));
+  // a plan whose tier can't be told apart says so
+  assert.equal(priceOf({...cl, plan: "max"}).text, "$?");
+  assert.equal(priceOf({...cl, plan: "max 20x"}).text, "$200");
 })();
 """)

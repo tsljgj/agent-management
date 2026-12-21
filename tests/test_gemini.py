@@ -131,6 +131,22 @@ def test_the_client_is_read_from_the_installed_cli(tmp_path, monkeypatch):
     assert gemini.oauth_client() == ("123-abc.apps.googleusercontent.com", "GOCSPX-xyz")
 
 
+def test_the_client_is_found_in_a_split_bundle(tmp_path, monkeypatch):
+    """Newer CLIs (0.74.1 checked) split the bundle: the OAuth client is in a chunk, not in gemini.js."""
+    prefix = tmp_path / "npm"
+    bundle = prefix / "node_modules" / "@google" / "gemini-cli" / "bundle"
+    bundle.mkdir(parents=True)
+    (bundle / "gemini.js").write_text("import './chunk-AAA.js';")
+    (bundle / "chunk-AAA.js").write_text("var x = 1;")
+    (bundle / "chunk-PG6NRKGF.js").write_text(
+        'var OAUTH_CLIENT_ID = "681-x.apps.googleusercontent.com";\nvar OAUTH_CLIENT_SECRET = "GOCSPX-abc";')
+    exe = prefix / "gemini.cmd"
+    exe.write_text("@echo off")
+    monkeypatch.setattr(gemini.shutil, "which", lambda name: str(exe) if name == "gemini" else None)
+    monkeypatch.delenv("APPDATA", raising=False)
+    assert gemini.oauth_client() == ("681-x.apps.googleusercontent.com", "GOCSPX-abc")
+
+
 def test_collect_includes_gemini_logins_named_by_the_address(tmp_path, monkeypatch):
     _login(tmp_path, email="alice@gmail.com")
     monkeypatch.setattr(gemini, "request_json", lambda m, url, **k: LOAD if url == gemini.LOAD_URL else QUOTA)

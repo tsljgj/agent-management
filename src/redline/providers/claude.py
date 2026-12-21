@@ -273,6 +273,8 @@ def _refresh_locked(creds: Creds, manual: bool = False) -> None:
             log.warning("claude token refresh: 429 (retry-after=%s) %s", e.headers.get("retry-after"), e.body[:300])
             _set_blocked(time.time() + (after if after else REFRESH_BACKOFF))
             raise ProviderError("access token expired; renewing it was rate limited; " + IDLE_HINT) from None
+        if "oauth_not_allowed" in e.body or "not allowed for this organization" in e.body:
+            raise ProviderError(NO_CLAUDE_CODE) from None
         if e.status in (400, 401) and "invalid_grant" in e.body:
             _rejected[str(creds.path)] = token_id(rt)
             raise ProviderError(REJECTED) from None
@@ -316,19 +318,34 @@ def _headers(token: str) -> dict[str, str]:
 
 # The usage endpoint reads one point higher than what Claude itself shows for the same window (the
 # user compared them across their accounts, 2026-11). Shown as Claude shows it: one less, never
-# below 0, and 100 stays 100 (a spent window is spent whatever the offset).
+# below 0. At 100 the endpoint says no more than "99 and up" (the user found such accounts still
+# usable, 2026-12), so it is kept just under full: 99%, not MAX.
 PERCENT_OFFSET = 1.0
+AT_CAP = 99.9
 
 
 def shown_percent(raw: float) -> float:
     if raw >= 100:
-        return raw
+        return AT_CAP
     return max(0.0, raw - PERCENT_OFFSET)
+
+
+def _window_label(key: str) -> str | None:
+    """five_hour -> 5h, seven_day -> 7d, seven_day_opus -> 7d opus, seven_day_fable -> 7d fable."""
+    if key == "five_hour":
+        return "5h"
+    if key == "seven_day":
+        return "7d"
+    if key.startswith("seven_day_"):
+        return "7d " + key[len("seven_day_"):].replace("_", " ")
+    return None
 
 
 def parse_usage(doc: dict) -> tuple[list[Window], dict]:
     windows: list[Window] = []
-    for key, label in WINDOW_KEYS:
+    keyed = [(k, _window_label(k)) for k in doc] if isinstance(doc, dict) else []
+    order = {k: i for i, (k, _) in enumerate(WINDOW_KEYS)}
+    for key, label in sorted((kl for kl in keyed if kl[1]), key=lambda kl: (order.get(kl[0], 9), kl[0])):
         w = doc.get(key)
         if isinstance(w, dict) and w.get("utilization") is not None:
             windows.append(Window(label, shown_percent(float(w["utilization"])), parse_iso(w.get("resets_at"))))
@@ -339,7 +356,7 @@ def parse_usage(doc: dict) -> tuple[list[Window], dict]:
         model = ((lim.get("scope") or {}).get("model") or {})
         name = model.get("display_name") or model.get("id") or lim.get("kind") or "limit"
         label = f"{lim.get('group') or ''} {name}".strip()
-        if any(w.name == label for w in windows):
+        if any(w.name == label or w.name.casefold() == niceish(label) for w in windows):
             continue
         windows.append(Window(label, shown_percent(float(lim["percent"])), parse_iso(lim.get("resets_at"))))
     extra: dict = {}
@@ -352,7 +369,63 @@ def parse_usage(doc: dict) -> tuple[list[Window], dict]:
             extra["extra usage"] = f"{used / 100:.2f} / {limit / 100:.2f} {cur}"
         elif eu.get("utilization") is not None:
             extra["extra usage"] = pct(float(eu["utilization"]))
+    resets = reset_credits(doc)
+    if resets is not None:
+        extra["banked_resets"] = resets
     return windows, extra
+
+
+def niceish(label: str) -> str:
+    """"weekly Fable" -> "7d fable": the same limit under its two spellings."""
+    m = label.split(" ", 1)
+    if len(m) == 2 and m[0].casefold() in ("weekly", "7d", "seven_day"):
+        return "7d " + m[1].casefold()
+    return label.casefold()
+
+
+# Claude gives a usage reset now and then (claude.ai, Settings > Usage > Resets: one that refills the
+# 5h or the weekly limit, with an expiry). Whether the OAuth usage document carries them is not
+# known (no field seen as of 2026-12); these are the shapes Codex uses for the same thing, so a
+# list or count under a key like these shows up the way Codex's does.
+_RESET_KEYS = ("rate_limit_reset_credits", "reset_credits", "usage_reset_credits", "resets", "usage_resets")
+
+
+def reset_credits(doc) -> dict | None:
+    if not isinstance(doc, dict):
+        return None
+    for key in _RESET_KEYS:
+        v = doc.get(key)
+        if isinstance(v, list):
+            credits = [c for c in v if isinstance(c, dict)]
+            out = [{"title": c.get("title") or c.get("name") or c.get("kind") or c.get("type"),
+                    "expires_at": c.get("expires_at") or c.get("expiresAt")} for c in credits]
+            return {"available": len(out), "credits": out}
+        if isinstance(v, dict):
+            n = v.get("available") if isinstance(v.get("available"), int) else v.get("count")
+            lst = v.get("credits") or v.get("items")
+            out = {"available": n if isinstance(n, int) and not isinstance(n, bool) else None}
+            if isinstance(lst, list):
+                out["credits"] = [{"title": c.get("title") or c.get("kind"), "expires_at": c.get("expires_at")}
+                                  for c in lst if isinstance(c, dict)]
+                if out["available"] is None:
+                    out["available"] = len(out["credits"])
+            if out["available"] is not None or "credits" in out:
+                return out
+        if isinstance(v, int) and not isinstance(v, bool):
+            return {"available": v}
+    return None
+
+
+def doc_shape(doc, depth: int = 0):
+    """Key names and value types only (never a value): what the usage document holds, for the log."""
+    if isinstance(doc, dict) and depth < 3:
+        return {k: doc_shape(v, depth + 1) for k, v in doc.items()}
+    if isinstance(doc, list):
+        return [doc_shape(doc[0], depth + 1)] if doc and depth < 3 else []
+    return type(doc).__name__
+
+
+_shapes_logged: set[str] = set()
 
 
 NO_CLAUDE_CODE = ("Claude Code is not included in this plan; the usage endpoint says OAuth is not allowed for "
@@ -364,6 +437,24 @@ _usage_blocked: dict[str, float] = {}  # _profile_key() -> epoch
 
 
 def fetch_usage(account: Account, refresh_tokens: bool = False) -> Usage:
+    try:
+        return _fetch_usage(account, refresh_tokens)
+    except ProviderError as e:
+        # No subscription (Claude Code cached its org as Free, or the endpoints said so): the login
+        # may be fine or not, but there is nothing to log in for. Shown as "no subscription", with
+        # its email and plan, instead of a login prompt.
+        if str(e) == NO_CLAUDE_CODE or _cached_free(account):
+            email, _ = _cached_identity(account)
+            return Usage(account=account.name, provider="claude", ok=False, email=email, plan="free",
+                         error=NO_CLAUDE_CODE)
+        raise
+
+
+def _cached_free(account: Account) -> bool:
+    return _oauth_account(account).get("organizationType") == "claude_free"
+
+
+def _fetch_usage(account: Account, refresh_tokens: bool = False) -> Usage:
     creds = load_creds(account)
     if creds is None:
         raise ProviderError(f"not logged in (no credentials in {account.home_path}); run `redline login {account.name}`")
@@ -384,27 +475,40 @@ def fetch_usage(account: Account, refresh_tokens: bool = False) -> Usage:
     if wait > 0:
         return _unfetched(account, creds, key, _usage_limited(wait))
     try:
-        doc = request_json("GET", USAGE_URL, headers=_headers(token))
+        try:
+            doc = request_json("GET", USAGE_URL, headers=_headers(token))
+        except HTTPStatusError as e:
+            if e.status == 401 and refresh_tokens and creds.source == "file":
+                refresh(creds, force=True)
+                doc = request_json("GET", USAGE_URL, headers=_headers(creds.oauth["accessToken"]))
+            else:
+                raise
     except HTTPStatusError as e:
-        if e.status == 401 and refresh_tokens and creds.source == "file":
-            refresh(creds, force=True)
-            doc = request_json("GET", USAGE_URL, headers=_headers(creds.oauth["accessToken"]))
-        elif e.status == 401:
-            raise ProviderError("unauthorized (token expired or revoked); run `claude` in this account or pass --refresh-tokens") from None
-        elif e.status == 403 and "oauth_not_allowed_for_organization" in e.body:
+        if e.status == 403 and "oauth_not_allowed_for_organization" in e.body:
             # A Free plan (a lapsed subscription too): the login is fine, the plan has no Claude Code.
             # Logging in again or waking can't change that, so don't say the token is at fault.
             return _unfetched(account, creds, key, NO_CLAUDE_CODE, usage_ok=False)
-        elif e.status == 403:
+        if e.status in (401, 403):
+            # Ask the profile endpoint (another door, same token) whose fault it is: a login it still
+            # accepts is not signed out, and a plan it calls Free has no subscription.
+            seen = _refused_why(account, creds, key)
+            if seen is not None:
+                return seen
+            if e.status == 401:
+                raise ProviderError("unauthorized (token expired or revoked); run `claude` in this account or pass --refresh-tokens") from None
             raise ProviderError("forbidden: token lacks the user:profile scope (re-run `claude /login`)") from None
-        elif e.status == 429:
+        if e.status == 429:
             after = _retry_after(e)
             if after:
                 _usage_blocked[key] = time.time() + min(after, USAGE_BACKOFF_MAX)
             return _unfetched(account, creds, key, _usage_limited(after))
-        else:
-            raise
+        raise
     _usage_blocked.pop(key, None)
+    if key not in _shapes_logged:
+        from ..applog import log
+
+        _shapes_logged.add(key)
+        log.info("claude usage fields: %s", json.dumps(doc_shape(doc))[:1500])
 
     windows, extra = parse_usage(doc)
     email, org = _cached_identity(account)
@@ -420,6 +524,24 @@ def fetch_usage(account: Account, refresh_tokens: bool = False) -> Usage:
         email=email, plan=plan, windows=windows, extra=extra,
         **({} if plan == "free" else paid_until(prof)),
     )
+
+
+def _refused_why(account: Account, creds: Creds, key: str) -> Usage | None:
+    """The usage endpoint refused the token: a Usage saying why, when the profile can tell."""
+    try:
+        prof = request_json("GET", PROFILE_URL, headers=_headers(creds.oauth["accessToken"])) or {}
+    except (HTTPStatusError, ProviderError):
+        return None
+    if not (prof.get("organization") or prof.get("account")):
+        return None
+    hit = _profiles.get(key)
+    _profiles[key] = (time.time(), prof, hit[2] if hit else ())
+    if (prof.get("organization") or {}).get("organization_type") == "claude_free":
+        return _unfetched(account, creds, key, NO_CLAUDE_CODE, usage_ok=False)
+    return _unfetched(account, creds, key, REFUSED)
+
+
+REFUSED = "the usage endpoint refused this login, though the login itself still works; try again later"
 
 
 def _usage_limited(wait: float | None) -> str:

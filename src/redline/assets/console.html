@@ -60,9 +60,9 @@ header{display:flex;align-items:center;gap:20px;height:48px;padding:0 10px 0 18p
   transition:color .12s,background .12s,border-color .12s,transform .08s}
 .hb:hover{color:var(--acc);background:rgba(0,229,255,.07);border-color:rgba(0,229,255,.3)}
 .hb:active{transform:scale(.92);background:rgba(0,229,255,.14)}
-/* the window moves only from the header's empty space (the logo and the gap), never from a button */
-.native header .pywebview-drag-region{cursor:grab}
-.native header .pywebview-drag-region:active{cursor:grabbing}
+/* the whole header moves the window, except its buttons (a press on one never drags) */
+.native header.pywebview-drag-region{cursor:grab}
+.native header.pywebview-drag-region:active{cursor:grabbing}
 header button{cursor:pointer}
 #age{font-size:11px}
 #age.old{color:var(--warn)}
@@ -110,19 +110,20 @@ main::-webkit-scrollbar{width:4px}main::-webkit-scrollbar-thumb{background:var(-
    runs low (amber at 30% left, red at 10%); cyan = most of it left and it lapses within 3 days */
 .usd{--c:var(--ok);color:var(--c);letter-spacing:.06em}
 .usd.mid{--c:var(--warn)}.usd.high{--c:var(--red)}.usd.urgent{--c:var(--acc)}.usd.old{opacity:.45}
-.codex .rate b,.codex .rate span{display:none}
+.codex .rate span{display:none}
 .plan{font-size:10px;letter-spacing:.08em;color:var(--dim)}
 /* under the name, in fixed slots so every row lines up whatever its state: the gauge (and level),
    [Codex: banked resets], the subscription's last days or FREE, [Codex: credits, the only free width] */
 .dial{display:flex;align-items:flex-end;flex-wrap:wrap;gap:3px 10px;min-width:0;min-height:21px}
 .dial>*{flex:none}
-.dial .rate{width:86px}.codex .dial .rate{width:38px}
-.dial .slot{width:60px;overflow:hidden}   /* fits SUB ~28d */
+.dial .rate{width:86px}
+.dial .slot{width:74px;overflow:hidden}   /* fits $200 ~28d */
 .dial .slot.cr{width:34px}                /* fits $200 */
 .dial .cred{flex:0 1 auto;min-width:0;letter-spacing:0}
 /* days left: grey beyond a week, then coloured like the gauge: green, amber from 3 days, red from 1 */
 .sub{--c:var(--ok);font-size:10px;letter-spacing:.08em;font-weight:600;color:var(--c);text-shadow:0 0 6px var(--c);white-space:nowrap}
 .sub.mid{--c:var(--warn)}.sub.high{--c:var(--red)}.sub.far{--c:var(--dim);font-weight:400;text-shadow:none}
+.sub .pr{color:var(--fg);text-shadow:none;font-weight:600;letter-spacing:.02em}.sub .pr.unk{color:var(--dim)}
 /* token expired but the old numbers are still shown: one click renews it (or logs in) */
 .reauth{align-self:flex-start;font-size:10px;letter-spacing:.06em;font-weight:600;color:var(--warn);white-space:nowrap}
 .reauth:hover{color:var(--acc)}
@@ -141,26 +142,23 @@ main::-webkit-scrollbar{width:4px}main::-webkit-scrollbar-thumb{background:var(-
 .rate svg .tk{stroke:var(--dim);stroke-width:.8}
 .rate svg .nd{stroke:var(--c);stroke-width:1.4;stroke-linecap:round;filter:drop-shadow(0 0 2px var(--c))}
 .rate svg .hub{fill:var(--bg);stroke:var(--c);stroke-width:1.2}
-/* BOOM: the week's quota is going 1.5x faster than "this account should last N days" (`expect`).
-   The needle is pinned past the end and the time until the nearest limit runs out replaces the
-   level. One effect only, easy on the eyes: the dial breathes slowly. Urgency is in the colour and
-   the tempo (never faster than ~0.7 a second, no flashing): l1 > 12h orange, l2 2-12h red, l3 < 2h. */
-.rate.boom{--c:#ff7a2e;overflow:visible}
-.rate.boom.l2,.rate.boom.l3{--c:#ff2d55}
-.rate.boom svg{animation:rl-breathe 3.2s ease-in-out infinite}
-.rate.boom.l2 svg{animation-duration:2.2s}
+/* MAX: at or past the end of the scale (a 5h window gone in an hour, a week gone in 12 hours). The
+   needle is pinned and the time until the limit runs out is set in a block. One effect only, easy
+   on the eyes: the dial breathes slowly (never faster than ~0.7 a second, no flashing); under half
+   an hour left it breathes a little quicker, with a faint glow. */
+.rate.boom{--c:#ff2d55;overflow:visible}
+.rate.boom svg{animation:rl-breathe 2.2s ease-in-out infinite}
 .rate.boom.l3 svg{animation-duration:1.4s;filter:drop-shadow(0 0 3px var(--c))}
 .rate.boom b{color:#fff;background:var(--c);padding:1px 4px;border-radius:2px;text-shadow:none;letter-spacing:.02em;text-transform:none}
-.codex .dial .rate.boom{width:auto}.codex .rate.boom b{display:inline}
 @keyframes rl-breathe{50%{opacity:.55}}
 /* a limit used up: nothing to watch until it resets, so a still, dark dial (motion is kept for
    what still needs you) */
 .rate.dead{--c:var(--dim)}
 .rate.dead svg .nd,.rate.dead svg .hub{stroke:var(--faint);filter:none}
 .rate.dead b{color:var(--dim);text-shadow:none}
-.codex .dial .rate.dead{width:auto}.codex .rate.dead b{display:inline}
 .rate b{font-weight:600;color:var(--c);text-shadow:0 0 6px var(--c)}
 .rate.idle b{text-shadow:none}
+.rate b.t{text-transform:none;letter-spacing:.02em}   /* a time left: 3h 20m, not 3H 20M */
 .rate span{display:none;text-transform:none;letter-spacing:0}   /* the %/h only where there is room (two-line rows) */
 .det .prj{display:flex;gap:10px;align-items:baseline;min-width:0}
 .det .prj b{flex:1}
@@ -183,6 +181,9 @@ main::-webkit-scrollbar{width:4px}main::-webkit-scrollbar-thumb{background:var(-
 /* meter: label · bar · % on one line, "↻ time to reset" right under its own bar */
 /* one label width for 5h / 7d / 30d, so the bars start in line; only a long name (primary) widens it */
 .m{display:grid;grid-template-columns:22px 1fr 40px;align-items:center;gap:4px 8px}
+/* a model's own weekly limit (Fable...): its own line under 5h and 7d, in the 7d column first */
+.mx{grid-column:2/4;display:grid;grid-template-columns:1fr 1fr;column-gap:24px;row-gap:6px;margin-top:-6px}
+.mx .m:only-child{grid-column:2}
 .m.alt{grid-template-columns:auto 1fr 40px}
 .m .t{grid-column:2/4;color:var(--dim);font-size:10.5px;white-space:nowrap;line-height:1}
 .m .t.urgent{color:var(--acc)}
@@ -307,7 +308,7 @@ button{transition:color .12s}
 @media (max-width:360px){ header{gap:10px;padding-left:12px} .tab{letter-spacing:.02em} #age,#ver{display:none!important} }
 @media (max-width:440px){          /* two-line rows: name, then both meters */
   .acct,.acct.codex{grid-template-columns:1fr 1fr;grid-template-rows:none;height:auto;padding:9px 14px 10px;gap:6px 22px}
-  .acct .who{grid-column:1/-1;flex-direction:row;align-items:baseline;gap:10px;flex-wrap:wrap}.need{grid-column:1/-1}
+  .acct .who{grid-column:1/-1;flex-direction:row;align-items:baseline;gap:10px;flex-wrap:wrap}.need,.mx{grid-column:1/-1}
   .rate span{display:inline}.dial .rate{width:auto}
   .codex .dial{flex-basis:100%}
 }
@@ -328,13 +329,13 @@ button{transition:color .12s}
 </style>
 </head>
 <body>
-<header id="top">
-  <div class="logo pywebview-drag-region">R<i>EDLINE</i><b>//</b></div>
+<header id="top" class="pywebview-drag-region">
+  <div class="logo">R<i>EDLINE</i><b>//</b></div>
   <button class="tab" data-tab="claude">CLAUDE<sup id="nclaude"></sup></button>
   <button class="tab" data-tab="codex">CODEX<sup id="ncodex"></sup></button>
   <button class="tab hide" data-tab="gemini" title="Gemini CLI logins: quota left per model">GEMINI<sup id="ngemini"></sup></button>
   <button class="tab" data-tab="plans" title="subscriptions: which one renews/ends first">PLANS</button>
-  <div class="sp pywebview-drag-region"></div>
+  <div class="sp"></div>
   <div class="tools">
   <button class="hb act" id="wake" title="some accounts need a login — wake them">⚡</button>
   <button class="hb" id="age" title="sync now">⟳</button>
@@ -432,12 +433,12 @@ function best(provider) {
 // Only these failures are fixed by logging in; the rest (403, offline, rate limit...) are not.
 const AUTH_ERR = /not logged in|expired|unauthorized|signed out|user:profile|API key|refresh token|log in again|no .*tokens/i;
 const failed = u => !u.ok && !u.stale;
-const needsLogin = u => identityMismatch(u) || (failed(u) && AUTH_ERR.test(u.error || ""));
+const needsLogin = u => identityMismatch(u) || (failed(u) && AUTH_ERR.test(u.error || "") && !noClaudeCode(u));
 // Old numbers kept on screen, but the token behind them has expired: still worth a ⚡ / ⟳ renew.
 const lapsed = u => !u.ok && u.stale && AUTH_ERR.test(u.error || "");
 const reauth = u => needsLogin(u) || lapsed(u);
 // The login is fine but its plan (Claude Free) has no Claude Code: no login or wake can help.
-const noClaudeCode = u => !u.ok && /not included in this plan/.test(u.error || "");
+function noClaudeCode(u) { return !u.ok && /not included in this plan/.test(u.error || ""); }
 
 /* ---------- render ---------- */
 // "↻ 2h 08m" = resets in 2h 08m. Missing Codex reset data needs an explicit server classification.
@@ -445,7 +446,8 @@ const resetText = l => l == null ? "idle" : l > 0 ? "↻ " + span(l) : "↻ now"
 function meter(w, label, weekly = null, go = "", gate = false) {
   if (!w) return `<div class="m none"></div>`;   // e.g. a Codex plan without a 5h window: leave the slot empty
   const p = w.used_percent, l = left(w.resets_at);
-  const tip = `${w.name} ${pct(p)}${w.resets_at ? " · resets in " + span(l) + " (" + new Date(w.resets_at).toLocaleString() + ")" : " · " + (weekly ? weekly.message : "window not started")}`;
+  const cap = p != null && p >= 99.9 && p < 100 ? " (the API says 100%: in fact 99 and up, usually still usable)" : "";
+  const tip = `${w.name} ${pct(p)}${cap}${w.resets_at ? " · resets in " + span(l) + " (" + new Date(w.resets_at).toLocaleString() + ")" : " · " + (weekly ? weekly.message : "window not started")}`;
   // weekly window resetting soon with quota left = "use it or lose it"
   const urgent = label === "7d" && l != null && l < 36 * 3600 && (p ?? 100) < 80;
   const idle = weekly && weekly.state === "unstarted" ? "待启动" : weekly && weekly.state === "unknown" ? "待确认" : resetText(l);
@@ -522,7 +524,26 @@ function quotaMeters(u) {
   }
   const b = blockedOf(u);
   const gate = w => !!b && b.windows.includes(w) && (!b.at || w.resets_at === b.at);
-  return slots.map((w, i) => meter(w, w?.name || (i ? "7d" : "5h"), w?.name === "7d" ? weeklyOf(u) : null, startControl(u, w), gate(w))).join("");
+  return slots.map((w, i) => meter(w, w?.name || (i ? "7d" : "5h"), w?.name === "7d" ? weeklyOf(u) : null, startControl(u, w), gate(w))).join("")
+    + modelMeters(u);
+}
+// Claude's weekly limits of one model (Fable, Opus...): a line of their own under 5h and 7d, the
+// model's name for the label. The all-models copy of 7d is left out.
+const modelLabel = n => {
+  const m = /^(?:7d|weekly)\s+(.+)$/i.exec(String(n || ""));
+  if (!m) return null;
+  return /^(weekly[ _])?all([ _]models)?$/i.test(m[1]) ? "All models" : m[1].replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
+};
+function modelWindows(u) {
+  if (u.provider !== "claude") return [];
+  const week = u.windows.find(x => x.name === "7d");
+  return u.windows.filter(w => !MAIN_WINDOW.test(w.name) && modelLabel(w.name) && w.used_percent != null
+    && !(/all/i.test(w.name) && week && Math.abs(w.used_percent - (week.used_percent ?? -99)) < 1));
+}
+function modelMeters(u) {
+  const ws = modelWindows(u);
+  if (!ws.length) return "";
+  return `<div class="mx">${ws.map(w => meter(w, modelLabel(w.name))).join("")}</div>`;
 }
 // One entry point per window: a small ▶ on the meter's idle label (Claude 5h, Codex weekly).
 function startControl(u, w) {
@@ -613,10 +634,12 @@ function rollForward(anchor) {
   return null;
 }
 const isFree = u => typeof u.plan === "string" && u.plan.trim().toLowerCase() === "free";
+// a date you set: "2026-12-28" (that day, 00:00) or "2026-12-28T14:03:00", local time
+const setDate = v => new Date(/T|\s/.test(v) ? v.replace(" ", "T") : v + "T00:00:00");
 function renewOf(u) {
   if (identityMismatch(u)) return null;
   const info = infoOf(u);
-  if (info.renews) return {at: rollForward(new Date(info.renews + "T00:00:00")), est: false, set: true};
+  if (info.renews) { const d = setDate(info.renews); return isNaN(d) ? null : {at: rollForward(d), est: false, set: true}; }
   if (!u.renews_at || isFree(u)) return null;   // a Free plan renews nothing (an old paid-until would roll on)
   const a = new Date(u.renews_at);
   if (isNaN(a)) return null;
@@ -624,6 +647,12 @@ function renewOf(u) {
   return {at: rollForward(a), est: true};
 }
 const renewTime = u => { const r = renewOf(u); return r && r.at ? r.at.getTime() : Infinity; };
+// the exact moment, to the second, in local time with its zone: 2026-12-28 14:03:22 GMT+8
+const exactTime = d => d.toLocaleString(undefined, {year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit",
+  minute: "2-digit", second: "2-digit", hour12: false, timeZoneName: "short"});
+const renewSource = (u, r) => !r ? "" : r.set ? "你设置的" : r.est
+  ? (u.provider === "claude" ? "估算：Claude 只报告订阅开始的时刻，按每月同一天同一时刻续费推算" : "估算：上次报告的到期时刻已过，按每月续费推算")
+  : `${{claude: "Claude", codex: "Codex", gemini: "Gemini"}[u.provider] || u.provider} 报告`;
 function renewParts(r) {
   if (!r || !r.at) return {date: "unknown", left: "", cls: "", days: null};
   // whole calendar days between two local midnights: round, as a DST change makes one 23 or 25 h long
@@ -634,33 +663,45 @@ function renewParts(r) {
     cls: days <= 3 ? "soon" : "", days,
   };
 }
+/* What the subscription costs a month: the plan's published list price in USD (what each one
+   charges in the US, 2026-12). A plan whose tier can't be told apart (a "max" with no 5x / 20x, a
+   Team seat) reads "$?" and says which plan it is. */
+const PRICES = {
+  claude: {"free": 0, "pro": 20, "max 5x": 100, "max 20x": 200},
+  codex: {"free": 0, "plus": 20, "pro": 200},
+  gemini: {"free": 0, "ai pro": 19.99, "ai ultra": 249.99},
+};
+function priceOf(u) {
+  const plan = String(u.plan || "").trim().toLowerCase();
+  if (!plan || identityMismatch(u)) return null;
+  const v = (PRICES[u.provider] || {})[plan];
+  return v == null ? {text: "$?", tip: `${u.plan}：分不清是哪一档，金额未知`, known: false}
+    : {text: v ? "$" + (Number.isInteger(v) ? v : v.toFixed(2)) : "$0", tip: `${u.plan} · ${v ? "$" + v + "/月（公开标价）" : "免费"}`, known: true};
+}
 const RENEW_SOON_DAYS = 7;   // the last week is in colour (a banked reset only shows then)
 function renewTag(u) {
-  const r = renewOf(u), p = renewParts(r);
+  const r = renewOf(u), p = renewParts(r), price = priceOf(u);
+  const cost = price ? `<span class="pr${price.known ? "" : " unk"}">${esc(price.text)}</span>` : "";
   if (!r) return isFree(u) || !u.plan || identityMismatch(u) ? ""   // FREE takes the slot, or nothing is known
-    : `<div class="sub far" title="订阅到期日未知 · 在 PLANS 点 ✎ 填写">SUB ?</div>`;
-  const src = r.set ? "你设置的日期" : r.est ? "按订阅开始日每月续费估算" : `${u.provider === "codex" ? "Codex" : "Claude"} 报告`;
+    : `<div class="sub far" title="${esc((price ? price.tip + " · " : "") + "到期时刻未知 · 展开后点 ✎ 填写")}">${cost} ?</div>`;
   const d = Math.max(0, p.days);
+  const tip = `${price ? price.tip + " · " : ""}到期 ${exactTime(r.at)}（${renewSource(u, r)}）`;
   // An estimate is only the monthly renewal of a running subscription: worth knowing, not alarming.
   // Colour is for a real end (reported, or the date you set) coming up.
-  return `<div class="sub ${r.est ? "far" : dayLevel(d)}" title="${esc(`订阅到期 ${p.date}（${src}）`)}">SUB ${r.est ? "~" : ""}${d}d</div>`;
+  return `<div class="sub ${r.est ? "far" : dayLevel(d)}" title="${esc(tip)}">${cost} ${r.est ? "~" : ""}${d}d</div>`;
 }
 const base = p => (p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 const since = s => s < 86400 ? ago(s) : Math.floor(s / 86400) + "d";
-// usage rate over the last ~30 min, from the server (monitor.usage_rate); nothing until it knows
-// the gauge: a half dial of LED segments over "pace" (1.0 = on track to use the whole window over
-// its length). Each level gets an equal share of the dial, so a fast burn is told apart from a busy
-// hour: low < 0.5, mid < 1.25, high < 2.5, hot < 5, burn up to 10 (pinned beyond). Segments up to
-// the current pace light up, ticks mark the level bounds, the needle points at the pace.
-const GAUGE_BOUNDS = [0, 0.5, 1.25, 2.5, 5, 10], GAUGE_SEGS = 15, GAUGE_TICKS = GAUGE_BOUNDS.slice(1, -1);
-function gaugeFrac(pace) {
-  const p = Math.max(Number(pace) || 0, 0), n = GAUGE_BOUNDS.length - 1;
-  for (let i = 0; i < n; i++) {
-    const lo = GAUGE_BOUNDS[i], hi = GAUGE_BOUNDS[i + 1];
-    if (p < hi) return (i + (p - lo) / (hi - lo)) / n;
-  }
-  return 1;
-}
+/* the gauge: how fast the account is being used, against the fastest pace worth telling apart. Full
+   scale is a 5h window used up in 1 hour (100%/h), or a whole week used up in 12 hours (8.3%/h).
+   The limit that runs out first at the current rates decides; the needle shows its rate against
+   that scale, the label how long it lasts at that rate. Levels are fifths of the scale:
+   low < 20%, mid < 40%, high < 60%, hot < 80%, burn below full, then MAX (pinned). */
+const GAUGE_SEGS = 15, GAUGE_TICKS = [0.2, 0.4, 0.6, 0.8], LEVELS = ["low", "mid", "high", "hot", "burn"];
+const windowHours = name => { const m = /(\d+(?:\.\d+)?)\s*([hd])\b/.exec(String(name || "")); return m ? +m[1] * (m[2] === "d" ? 24 : 1) : null; };
+// %/h at the end of the dial: the window gone in 1 hour (a few hours long) or in 12 (a day or more)
+const fullScale = name => { const h = windowHours(name); return h == null ? null : 100 / (h < 24 ? 1 : 12); };
+const scaleText = name => (windowHours(name) ?? 0) < 24 ? `${name} used up in 1 hour` : `the whole ${name} used up in 12 hours`;
 function gauge(f, mode = "") {
   const cx = 20, cy = 20, r = 15;
   const pt = (t, rr = r) => {
@@ -674,54 +715,35 @@ function gauge(f, mode = "") {
     out += `<path class="sg${(f > 0 && k * step < f) ? " on" : ""}" d="M${a} A${r} ${r} 0 0 1 ${b}"/>`;
   }
   for (const t of GAUGE_TICKS) {
-    const a = pt(gaugeFrac(t), r + 2.6), b = pt(gaugeFrac(t), r + 4.4);
+    const a = pt(t, r + 2.6), b = pt(t, r + 4.4);
     out += `<line class="tk" x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"/>`;
   }
-  // the needle: pinned past the end when it blows
-  const n = mode === "boom" ? pt(1.06, 10.5) : pt(f, 10.5);
+  // the needle: pinned past the end at MAX
+  const n = mode === "boom" ? pt(1.06, 10.5) : pt(Math.min(1, Math.max(0, f)), 10.5);
   return `<svg viewBox="0 0 40 22" aria-hidden="true">${out}`
     + `<line class="nd" x1="${cx}" y1="${cy}" x2="${n[0]}" y2="${n[1]}"/><circle class="hub" cx="${cx}" cy="${cy}" r="1.8"/></svg>`;
 }
-/* How long an account should last on its own (its weekly quota), set with `expect`. Past BOOM_AT
-   times that pace, the gauge blows (爆表). Per account, or one setting for all (default 2 days). */
-const EXPECT_DEFAULT = 2, BOOM_AT = 1.5;
-// against the expectation, the week's pace: 1.0 = on track to last exactly the expected days
-const WEEK_BOUNDS = [0, 0.5, 0.8, 1, 1.25, BOOM_AT], WEEK_LEVELS = ["low", "mid", "high", "hot", "burn"];
-function parseDays(v) {
-  const m = /^(\d+(?:\.\d+)?)\s*([dh]?)$/i.exec(String(v ?? "").trim());
-  if (!m || !(+m[1] > 0)) return null;
-  return m[2].toLowerCase() === "h" ? +m[1] / 24 : +m[1];
-}
-const expectKey = (prov, name) => `redline.expect.${prov}:${name}`;
-const expectAll = () => parseDays(store.get("redline.expect", "")) || EXPECT_DEFAULT;
-const expectOwn = u => parseDays(store.get(expectKey(u.provider, u.account), ""));
-const expectDays = u => expectOwn(u) || expectAll();
-const daysText = d => d >= 1 ? `${+d.toFixed(2)}d` : `${Math.round(d * 24)}h`;
-// The reading for the gauge. The limit that runs out first decides: the 5h window by its own pace,
-// or the week (when less is left there) against how long you expect the account to last.
+// The reading for the gauge: the window that runs out first at these rates, its rate against the
+// full scale (f: 1 = full) and how long it lasts at that rate (left, seconds).
 function paceOf(u) {
   if (blockedOf(u)) return {mode: "dead"};
   const r = u.rate;
   if (!r) return null;
-  const wk = r.week, days = expectDays(u);
-  const ratio = wk && wk.per_hour > 0 ? wk.per_hour * days * 24 / 100 : null;
-  const left = r.empty_in ?? (wk && wk.full_in) ?? r.full_in;
-  if (ratio != null && ratio >= BOOM_AT) {
-    const lvl = left == null ? 1 : left <= 2 * 3600 ? 3 : left <= 12 * 3600 ? 2 : 1;
-    return {mode: "boom", ratio, left, lvl, days, limit: r.limit};
-  }
-  if (r.limit === WEEK_WINDOW_NAME && ratio != null) {
-    let i = WEEK_LEVELS.length - 1;
-    for (let k = 0; k < WEEK_LEVELS.length; k++) if (ratio < WEEK_BOUNDS[k + 1]) { i = k; break; }
-    const f = (i + (ratio - WEEK_BOUNDS[i]) / (WEEK_BOUNDS[i + 1] - WEEK_BOUNDS[i])) / WEEK_LEVELS.length;
-    return {mode: "week", level: WEEK_LEVELS[i], f: Math.min(1, f), ratio, left, days};
-  }
-  return {mode: "short", level: r.level, f: gaugeFrac(r.pace)};
+  const rates = {[r.window]: {per_hour: r.per_hour, full_in: r.full_in}};
+  if (r.week) rates["7d"] = {per_hour: r.week.per_hour, full_in: r.week.full_in};
+  const fr = name => { const x = rates[name], s = fullScale(name); return x && s ? Math.max(0, x.per_hour || 0) / s : 0; };
+  // the limit runs out first; with nothing running out, the busiest against its own scale
+  const win = r.limit && rates[r.limit] ? r.limit : Object.keys(rates).sort((a, b) => fr(b) - fr(a))[0];
+  const f = fr(win), x = rates[win] || {};
+  const left = r.empty_in ?? x.full_in ?? null;
+  const others = Object.keys(rates).filter(k => k !== win).map(k => ({win: k, per_hour: rates[k].per_hour, f: fr(k), left: rates[k].full_in}));
+  if (!(x.per_hour > 0)) return {mode: "idle", win, f: 0, left: null, others};
+  if (f >= 1) return {mode: "boom", win, f, per_hour: x.per_hour, left, lvl: left != null && left <= 30 * 60 ? 3 : 2, others};
+  return {mode: "level", level: LEVELS[Math.min(LEVELS.length - 1, Math.floor(f * LEVELS.length))], win, f, per_hour: x.per_hour, left, others};
 }
-const WEEK_WINDOW_NAME = "7d";
 function rateTag(u) {
   if (u.provider === "gemini") return "";
-  const r = u.rate, p = paceOf(u);
+  const p = paceOf(u);
   if (p && p.mode === "dead") {
     const b = blockedOf(u), names = b.windows.map(w => w.name).join(" + ");
     const tip = `${names} at MAX${b.at ? ", resets in " + span(left(b.at)) : ""}`;
@@ -732,28 +754,26 @@ function rateTag(u) {
     const why = u.stale ? "no live readings for this account right now" : "measuring: the rate shows after a few minutes of readings";
     return `<div class="rate idle wait" title="${esc(why)}">${gauge(0)}<b>${u.stale ? "--" : "···"}</b></div>`;
   }
-  const wk = r.week, weekTip = wk && wk.per_hour > 0
-    ? ` · week: ${wk.per_hour}%/h, its quota lasts ${span(100 / wk.per_hour * 3600)} at this pace (you expect ${daysText(p.days ?? expectDays(u))})` : "";
-  if (p.mode === "boom") {
-    const tip = `爆表: the week is going ${p.ratio.toFixed(1)}x faster than "lasts ${daysText(p.days)}"`
-      + (p.left != null ? ` · ${p.limit || r.window} runs out in ${span(p.left)}` : "") + weekTip;
-    return `<div class="rate boom l${p.lvl}" title="${esc(tip)}">${gauge(1, "boom")}<b>${p.left != null ? esc(span(p.left)) : "BOOM"}</b></div>`;
+  const one = o => `${o.win} ${o.per_hour}%/h = ${Math.round(o.f * 100)}% of full scale (${scaleText(o.win)})`
+    + (o.left > 0 ? `, lasts ${span(o.left)} at this rate` : "");
+  const rest = p.others.filter(o => o.per_hour > 0).map(o => " · " + one(o)).join("");
+  if (p.mode === "idle") {
+    return `<div class="rate idle" title="${esc(`no ${p.win} usage lately${rest}`)}">${gauge(0)}<b>idle</b></div>`;
   }
-  if (p.mode === "week") {
-    const tip = `${p.level}: the week runs out first${p.left != null ? ", in " + span(p.left) : ""}` + weekTip;
-    return `<div class="rate ${esc(p.level)}" title="${esc(tip)}">${gauge(p.f)}<b>${esc(p.level)}</b><span> · 7d ${wk.per_hour}%/h</span></div>`;
-  }
-  const full = r.full_in > 0 ? ` · at this rate it runs out in ${span(r.full_in)}` : "";
-  const tip = r.level === "idle" ? `no ${r.window} usage in the last 30 min${weekTip}`
-    : `${r.level}: ${r.window} window filling at ${r.per_hour}%/h over the last 30 min (${r.pace}x pace)${full}${weekTip}`;
-  return `<div class="rate ${esc(r.level)}" title="${esc(tip)}">${gauge(p.f)}<b>${esc(r.level)}</b>${r.level === "idle" ? "" : `<span> · ${r.per_hour}%/h</span>`}</div>`;
+  const tip = `${p.mode === "boom" ? "MAX" : p.level}: ${one(p)}${rest}`;
+  const label = p.left > 0 ? `<b class="t">${esc(span(p.left))}</b>` : `<b>${p.mode === "boom" ? "MAX" : esc(p.level)}</b>`;
+  if (p.mode === "boom") return `<div class="rate boom l${p.lvl}" title="${esc(tip)}">${gauge(1, "boom")}${label}</div>`;
+  return `<div class="rate ${esc(p.level)}" title="${esc(tip)}">${gauge(p.f)}${label}</div>`;
 }
 const dayLevel = d => d <= 1 ? "high" : d <= 3 ? "mid" : d <= RENEW_SOON_DAYS ? "" : "far";   // the gauge's colours
 // The same fixed slots in every row (empty ones too), so nothing shifts when an account's state does.
 function dial(u) {
-  if (u.provider === "gemini") return u.plan ? `<div class="dial"><div class="plan">${esc(String(u.plan).toUpperCase())}</div></div>` : "";
+  if (u.provider === "gemini") {   // no gauge (no rate is measured for Gemini): what it costs, when it ends
+    const price = priceOf(u), sub = renewTag(u) || (price ? `<div class="plan" title="${esc(price.tip)}">${esc(price.text)}</div>` : "");
+    return sub ? `<div class="dial"><div class="slot">${sub}</div></div>` : "";
+  }
   const gauge = rateTag(u) || `<div class="rate"></div>`;
-  const sub = renewTag(u) || (isFree(u) ? `<div class="plan">FREE</div>` : "");
+  const sub = renewTag(u) || (isFree(u) ? `<div class="plan" title="Free：没有订阅">$0</div>` : "");
   const slots = (u.provider === "codex" ? [bankedTag(u), sub] : [sub]).map(s => `<div class="slot">${s}</div>`).join("")
     + (u.provider === "claude" && creditSlot() ? `<div class="slot cr">${creditTag(u)}</div>` : "");
   return `<div class="dial">${gauge}${slots}${u.provider === "codex" ? credTag(u) : ""}</div>`;
@@ -863,10 +883,10 @@ function row(u, bestName) {
     ? `<div class="need"><button data-act="retry">retry ⟳</button><span title="${esc(u.error)}">${esc(geminiErr(u.error))}</span></div>`
     : mismatch
     ? `<div class="need identity"><strong>登录账号不符</strong><span>实际：${esc(infoOf(u).email || u.email || "未知")}</span><span>预期：${esc(infoOf(u).expected_email || "未知")}</span><button class="act" data-act="login">重新登录预期账号 ›</button></div>`
+    : noClaudeCode(u)
+    ? `<div class="need nosub"><span title="${esc(u.error)}">未订阅 · 没有 Claude Code 额度</span><button class="act" data-act="web" title="在 claude.ai 订阅 Pro / Max">订阅 ↗</button></div>`
     : needsLogin(u)
     ? `<div class="need"><button class="act" data-act="login">login ›</button><span title="${esc(u.error)}">${esc(shortErr(u.error))}</span></div>`
-    : noClaudeCode(u)
-    ? `<div class="need"><span title="${esc(u.error)}">不含 Claude Code</span><button class="act" data-act="web" title="在 claude.ai 订阅 Pro / Max">↗</button></div>`
     : failed(u)
     ? `<div class="need"><button data-act="retry">retry ⟳</button><span title="${esc(u.error)}">${esc(shortErr(u.error))}</span></div>`
     : quotaMeters(u);
@@ -903,7 +923,7 @@ function when(iso) {
 }
 const kvRow = (k, v, cls = "", wide = true) => `<div${wide ? ' class="wide"' : ""}><span>${esc(k)}</span><b class="${cls}" title="${esc(v)}">${esc(v)}</b></div>`;
 function geminiDetails(u) {
-  const ex = u.extra || {}, rows = [kvRow("account", [u.email, u.plan].filter(Boolean).join(" · ") || "–")];
+  const ex = u.extra || {}, rows = [kvRow("account", u.email || "–"), planDetail(u), renewDetail(u)];
   if (ex.project) rows.push(kvRow("project", ex.project));
   const resets = u.windows.filter(w => w.resets_at).map(w => `${w.name} ${when(w.resets_at)}`);
   if (resets.length) rows.push(kvRow("resets", resets.join(" · ")));
@@ -923,52 +943,50 @@ function usedIn(projects) {
     + (rest.length ? `<em class="more" title="${esc(rest.map(p => p.path).join("\n"))}">+${rest.length}</em>` : "")
     + `</div></div>`;
 }
+const PLAN_NAMES = {"max 20x": "Max 20x", "max 5x": "Max 5x", "pro": "Pro", "plus": "Plus", "team": "Team", "free": "Free",
+  "enterprise": "Enterprise", "ai pro": "AI Pro", "ai ultra": "AI Ultra", "standard": "Standard", "max": "Max"};
+const planName = u => PLAN_NAMES[String(u.plan || "").trim().toLowerCase()] || u.plan || "–";
+function planDetail(u) {
+  const price = priceOf(u);
+  const text = `${planName(u)}${price ? " · " + (price.known ? price.text + (price.text === "$0" ? "" : " / 月") : "金额未知") : ""}`;
+  return `<div class="wide"><span>plan</span><b class="acc" title="${esc(price ? price.tip : u.plan || "")}">${esc(text)}</b></div>`;
+}
+// when it ends, to the second; an estimate says so, and why
+function renewDetail(u) {
+  const r = renewOf(u), p = renewParts(r);
+  const value = !r || !r.at ? (isFree(u) ? "没有订阅" : "未知 · 点 ✎ 填写（日期，或日期加时刻）")
+    : `${exactTime(r.at)}${r.est ? "（估算）" : ""} · ${p.days <= 0 ? "今天" : "还有 " + p.days + " 天"}`;
+  const cls = r && !r.est && p.cls ? "warn" : "";
+  return `<div class="wide"><span>${r && r.est ? "到期（估算）" : "到期"}</span><div class="prj">`
+    + `<b class="${cls}" data-renew="1" title="${esc(renewSource(u, r) || "")}">${esc(value)}</b>`
+    + `<button data-act="renew" title="设置真实的到期时刻：日期，或日期加时刻">✎</button></div></div>`;
+}
 function details(u) {
   if (u.provider === "gemini") return geminiDetails(u);
   const info = infoOf(u);
   const kv = kvRow;
   const mismatch = identityMismatch(u);
-  // first a quiet line: the plan, the login, its workspace(s) and Chrome profile
-  const head = [u.plan, u.email || info.email, info.workspaces?.length ? "workspace " + info.workspaces.join(" · ") : "",
+  // first a quiet line: the login, its workspace(s) and Chrome profile
+  const head = [u.email || info.email, info.workspaces?.length ? "workspace " + info.workspaces.join(" · ") : "",
     info.profile ? "Chrome " + info.profile.name : ""].filter(Boolean).join(" · ");
   const rows = mismatch
     ? [kv("登录账号不符", "请重新登录预期账号后查看其套餐与额度。", "warn"), kv("预期账号", info.expected_email || "未知"), kv("实际账号", info.email || u.email || "未知", "warn")]
     : [`<div class="wide dhead"><b title="${esc(head)}">${esc(head || "–")}</b></div>`];
   if (mismatch && info.workspaces?.length) rows.push(kv("workspace", info.workspaces.join(" · ")));
   if (!mismatch) {
+    // what is looked at here: which plan and what it costs, when it ends, the API credit
+    rows.push(planDetail(u), renewDetail(u));
     const banked = bankedResetText(u);
     if (banked) rows.push(kv("Banked resets", banked));
     rows.push(bankedResetDetails(u));
     if (info.shared_quota_with?.length) rows.push(kv("共享额度", "与 " + info.shared_quota_with.join("、") + " 属于同一 ChatGPT 账户，用量和 weekly 计时共享。", "warn"));
     const weekly = weeklyOf(u), job = countdownOf(u);
-    if (weekly) rows.push(kv("weekly", weekly.message || weekly.state, ["unstarted", "unknown"].includes(weekly.state) ? "warn" : ""));
+    if (weekly && ["unstarted", "unknown"].includes(weekly.state)) rows.push(kv("weekly", weekly.message || weekly.state, "warn"));
     if (job.message) rows.push(kv("开启计时", job.message, job.state === "error" ? "red" : ""));
     const five = u.provider === "claude" ? start5hOf(u) : {};
     if (five.message) rows.push(kv("开启计时", five.message, five.state === "error" ? "red" : ""));
-    for (const name of ["5h", "7d"]) {   // side by side: half a line each
-      const w = u.windows.find(x => x.name === name);
-      if (w) rows.push(kv(name + " ↻", w.resets_at ? when(w.resets_at) : "not started", "", false));
-    }
-    // the other limits, by the names people use; one that only repeats 7d is left out
-    const week = u.windows.find(x => x.name === "7d");
-    const other = u.windows.filter(w => w.name !== "5h" && w.name !== "7d")
-      .filter(w => !(week && /weekly_all$/i.test(w.name) && Math.abs((w.used_percent ?? -9) - (week.used_percent ?? -99)) < 1))
-      .map(w => `${niceName(w.name)} ${spent(w.used_percent) ? "used up" : pct(w.used_percent)}`)
-      .concat(extraEntries(u).map(([k, v]) => `${k} ${v}`));
-    if (other.length) rows.push(kv("limits", other.join(" · ")));
-    { const r = renewOf(u), p = renewParts(r);
-      const date = r && r.at ? (r.est ? "~" : "") + r.at.toLocaleDateString(undefined, {month: "short", day: "numeric"}) : p.date;
-      rows.push(`<div class="gap"><span>${r && !r.est ? "paid until" : "renews"}</span><div class="prj">`
-        + `<b class="${p.cls && !(r && r.est) ? "warn" : ""}" title="${esc(p.date + (p.days != null ? " · in " + p.left : ""))}${r && r.est ? " · estimate: the subscription start rolled forward by months (" + esc(u.provider) + " doesn't report the end date)" : r && r.set ? " · set by you" : ""}">`
-        + `${esc(date)}${p.days != null ? " · " + esc(Math.max(0, p.days)) + "d" : ""}</b>`
-        + `<button data-act="renew" title="set the real renewal/end date">✎</button></div></div>`); }
-    if (u.windows.some(w => w.name === WEEK_WINDOW_NAME)) {
-      const own = expectOwn(u), d = expectDays(u);
-      rows.push(`<div class="gap"><span>expect</span><div class="prj">`
-        + `<b title="${esc(`how long this account should last on its own (its weekly quota)${own ? "" : " · the setting for all accounts"}; going ${BOOM_AT}x faster than that blows the gauge`)}">`
-        + `lasts ${esc(daysText(d))}${own ? "" : " (all)"} · boom past ${BOOM_AT}x</b>`
-        + `<button data-act="expect" title="set how long this account should last">✎</button></div></div>`);
-    }
+    const extra = extraEntries(u).map(([k, v]) => `${k} ${v}`);
+    if (extra.length) rows.push(kv("extra", extra.join(" · ")));
     rows.push(creditDetail(u));
   } else if (info.profile) rows.push(kv("chrome", info.profile.name));
   if (!u.ok) rows.push(kv("error", u.error || "", "red"));
@@ -1037,6 +1055,7 @@ function shortErr(e) {
   if (/expired/.test(e)) return "token expired";
   if (/unauthorized/.test(e)) return "signed out";
   if (/rate limited/.test(e)) return "rate limited";
+  if (/refused this login, though the login itself still works/.test(e)) return "额度接口暂时拒绝（登录正常）";
   if (/network/.test(e)) return "offline";
   const http = e.match(/HTTP (\d{3})/);
   if (http) return `HTTP ${http[1]} from the usage API` + (http[1] === "403" ? " (blocked)" : "");
@@ -1102,49 +1121,33 @@ function render() {
 }
 function planRow(u) {
   const r = renewOf(u), p = renewParts(r), gone = p.days != null && p.days <= 0;
-  const free = !r && !identityMismatch(u) && isFree(u);
+  const free = !r && !identityMismatch(u) && isFree(u), price = priceOf(u);
+  const tip = free ? "free plan: no subscription" : r ? `${exactTime(r.at)} · ${renewSource(u, r)}` : "not reported · ✎ to set it";
   return `<div class="pl ${r ? "" : "unk"}" data-prov="${esc(u.provider)}" data-name="${esc(u.account)}" title="open in ${esc(u.provider)}">`
-    + `<b>${esc(u.account)}</b><em>${esc(identityMismatch(u) ? "登录账号不符" : u.plan || "")}</em>`
-    + `<span class="dt ${gone ? "gone" : p.cls}" title="${free ? "free plan: no subscription" : r && r.est ? "estimated from the subscription start (monthly)" : r && r.set ? "set by you" : r ? "reported by " + esc(u.provider) : "not reported · ✎ to set it"}">${free ? "–" : esc(p.date)}</span>`
+    + `<b>${esc(u.account)}</b><em title="${esc(price ? price.tip : u.plan || "")}">${esc(identityMismatch(u) ? "登录账号不符" : price ? price.text : u.plan || "")}</em>`
+    + `<span class="dt ${gone ? "gone" : p.cls}" title="${esc(tip)}">${free ? "–" : esc(p.date)}</span>`
     + `<span class="dl ${gone ? "gone" : p.cls}">${esc(p.left)}</span>`
     + `<button data-act="renew" title="set the real renewal/end date">✎</button></div>`;
 }
+const PLAN_GROUPS = [["claude", "CLAUDE"], ["codex", "CODEX"], ["gemini", "GEMINI"]];
 function renderPlans(us) {
-  const groups = ["claude", "codex"].map(prov => [prov, us.filter(u => u.provider === prov)
+  const groups = PLAN_GROUPS.map(([prov, title]) => [title, us.filter(u => u.provider === prov)
     .map((u, i) => [renewTime(u), i, u]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2])]).filter(([, list]) => list.length);
+  // what all the paid plans cost a month together (the ones whose price is known)
+  const prices = us.map(priceOf).filter(Boolean), sum = prices.filter(x => x.known).reduce((a, x) => a + +x.text.slice(1), 0);
+  const unknown = prices.filter(x => !x.known).length;
   $("#list").innerHTML = !groups.length ? `<div class="empty">${DATA.fetched_at ? "no accounts" : "…"}</div>`
-    : groups.map(([prov, list]) => `<div class="plh">${prov === "codex" ? "CODEX" : "CLAUDE"}<span>${list.length}</span></div>`
+    : groups.map(([title, list]) => `<div class="plh">${title}<span>${list.length}</span></div>`
         + list.map(planRow).join("")).join("")
-      + `<div class="plnote">~ estimated: Claude only reports when a subscription started, so this assumes monthly renewals on that day.<br>`
-      + `✎ or <code>renew &lt;name&gt; YYYY-MM-DD</code> sets the real date (<code>renew &lt;name&gt; -</code> undoes it).</div>`;
+      + `<div class="plnote">每月合计 $${+sum.toFixed(2)}${unknown ? `（另有 ${unknown} 个金额未知）` : ""}，按各套餐的公开标价。<br>`
+      + `~ = 估算：Claude 只报告订阅开始的时刻，按每月同一天续费推算；Gemini 不报告到期时间。<br>`
+      + `✎ 或 <code>renew &lt;name&gt; YYYY-MM-DD [HH:MM]</code> 设置真实时刻（<code>renew &lt;name&gt; -</code> 恢复自动）。</div>`;
   if (typeof fitHeight === "function") requestAnimationFrame(fitHeight);
-}
-function expectPrompt(provider, name) {
-  const cmd = $("#cmd");
-  cmd.value = `expect ${provider}:${name} `; cmd.focus();
-  toast("how long it should last (2d, 36h; - = the setting for all) and press Enter");
-}
-// expect [<name>] <days>: how long an account (or, with no name, every account) should last
-function setExpect(a) {
-  if (!a.length) { log(`expect: every account ${daysText(expectAll())}${store.get("redline.expect", "") ? "" : " (default)"} · boom past ${BOOM_AT}x that pace`, "sys"); return; }
-  const all = a.length === 1;
-  const v = all ? a[0] : a[1];
-  const ref = all ? null : (a[0].includes(":") ? a[0] : `${TAB}:${a[0]}`);
-  if (v === "-" || v === undefined) {
-    if (all) store.set("redline.expect", ""); else store.set(`redline.expect.${ref}`, "");
-    log(all ? `expect: back to ${EXPECT_DEFAULT}d for every account` : `expect: ${ref} follows the setting for all (${daysText(expectAll())})`, "ok");
-  } else {
-    const d = parseDays(v);
-    if (!d) { log("usage: expect [<name>] <days>   e.g. expect 2d · expect work 36h · expect work -", "error"); return; }
-    store.set(all ? "redline.expect" : `redline.expect.${ref}`, String(d));
-    log(all ? `expect: every account should last ${daysText(d)}` : `expect: ${ref} should last ${daysText(d)}`, "ok");
-  }
-  render();
 }
 function renewPrompt(provider, name) {
   const cmd = $("#cmd");
   cmd.value = `renew ${provider}:${name} `; cmd.focus();
-  toast("type the date (YYYY-MM-DD) and press Enter");
+  toast("到期时刻：YYYY-MM-DD 或 YYYY-MM-DD HH:MM（本地时间），回车；- 恢复自动");
 }
 function renderVersion() {
   const u = (DATA.meta || {}).update, v = $("#ver");
@@ -1270,7 +1273,7 @@ function toast(text, kind = "") {
 const HELP = [
   ["claude | codex | gemini", "switch tab (Alt+1/2/3…, in the order on screen)"], ["add", "open the + panel"], ["add <name>", "new account, then log in"],
   ["login <name>", "log in via its Chrome"], ["wake", "log in / refresh this tab"], ["web <name>", "open its web page"],
-  ["jack <name>", "terminal as <name>"], ["use <name>", "◆ make it the login VS Code uses"], ["code <name> <folder>", "VS Code window as <name>"], ["plans", "subscriptions, Claude and Codex apart, soonest renewal first"], ["renew <name> <date>", "set when a subscription renews/ends (- = auto)"], ["d | details", "expand all rows (or click one)"], ["sort [default|weekly|headroom|name|renews]", "row order"], ["expect [<name>] <days>", "how long an account should last (default 2d); 1.5x faster blows the gauge"], ["fit", "let the height follow the content again"], ["tokens [publish <owner/repo> | off]", "tokens used by all accounts; publish the summary to a GitHub repo daily"], ["log", "open the log file (send it when reporting a bug)"], ["rename <old> <new>", "rename (or double-click)"], ["rm <name..> -y", "remove (files kept)"], ["restore <name>", "undo a removal"],
+  ["jack <name>", "terminal as <name>"], ["use <name>", "◆ make it the login VS Code uses"], ["code <name> <folder>", "VS Code window as <name>"], ["plans", "subscriptions, Claude and Codex apart, soonest renewal first"], ["renew <name> <date> [HH:MM]", "set when a subscription renews/ends (- = auto)"], ["d | details", "expand all rows (or click one)"], ["sort [default|weekly|headroom|name|renews]", "row order"], ["fit", "let the height follow the content again"], ["tokens [publish <owner/repo> | off]", "tokens used by all accounts; publish the summary to a GitHub repo daily"], ["log", "open the log file (send it when reporting a bug)"], ["rename <old> <new>", "rename (or double-click)"], ["rm <name..> -y", "remove (files kept)"], ["restore <name>", "undo a removal"],
   ["scan [all]", "find logins on this PC"], ["bind <name> <email>", "pin a Chrome profile"], ["ls | r | update | clear", ""],
 ];
 const COMMANDS = ["help","claude","codex","gemini","details","add","login","wake","web","jack","use","code","rename","rm","restore","removed","scan","bind","profiles","ls","sync","update","clear","hide"];
@@ -1298,8 +1301,8 @@ async function run(line) {
     case "web": if (need("web <name>")) await action({action: "web", name: a[0]}, true); break;
     case "jack": case "run": if (need("jack <name>")) await action({action: "launch", name: a[0]}, true); break;
     case "use": case "default": if (need("use <name>")) { if (await action({action: "use", name: a[0]})) setTimeout(() => pull(false), 800); } break;
-    case "renew": if (!a[0]) { log("usage: renew <name> YYYY-MM-DD   (or - to go back to the reported date)", "error"); break; }
-      await action({action: "renew", name: a[0], date: a[1] || ""}); break;
+    case "renew": if (!a[0]) { log("usage: renew <name> YYYY-MM-DD [HH:MM]   (or - to go back to the reported date)", "error"); break; }
+      await action({action: "renew", name: a[0], date: a.slice(1).join(" ")}); break;
     case "plans": case "subs": setTab("plans"); openLog(false); break;
     case "code": if (a.length < 2) { log("usage: code <name> <folder>", "error"); break; }
       await action({action: "code", name: a[0], path: a.slice(1).join(" ")}, true); break;
@@ -1310,7 +1313,6 @@ async function run(line) {
       for (const n of names) await action({action: "remove", name: n}); break;
     }
     case "log": case "logs": await action({action: "open-log"}); break;
-    case "expect": setExpect(a); break;
     case "tokens": openLog(true); log("counting tokens…", "sys"); await action({action: "tokens", arg: a.join(" ")}); break;
     case "fit":
       if (native()) { await window.pywebview.api.reset_size(); fitAuto = true; fitHeight(); }
@@ -1428,7 +1430,6 @@ $("#list").addEventListener("click", e => {
   }
   if (b.dataset.act === "rename") return startRename(card);
   if (b.dataset.act === "renew") return renewPrompt(TAB, name);
-  if (b.dataset.act === "expect") return expectPrompt(TAB, name);
   if (b.dataset.act === "retry") { toast("syncing…"); return pull(true); }
   if (b.dataset.act === "wake1") return action({action: "wake", names: [name]});  // renew first, log in only if that fails
   if (b.dataset.act === "code") return action({action: "code", name, path: b.dataset.path}, true);
@@ -1456,8 +1457,12 @@ const native = () => window.pywebview && window.pywebview.api;
 function hideWindow() { if (native()) window.pywebview.api.hide(); }
 window.addEventListener("pywebviewready", () => { document.body.classList.add("native"); setTimeout(fitHeight, 300); });
 
-/* Moving the window: pywebview's own drag, only from .pywebview-drag-region (the logo and the
-   header's empty gap), so pressing a tab or a header button never drags it. */
+/* Moving the window: pywebview's own drag, from anywhere on the header (.pywebview-drag-region).
+   A press on a tab or a button stops here, before pywebview's listener on <body> sees it, so a
+   click never drags the window. */
+$("header").addEventListener("mousedown", e => {
+  if (e.target && e.target.closest && e.target.closest("button,input,a,select,textarea")) e.stopPropagation();
+});
 
 /* ---------- window size ----------
    Drag an edge or a corner. The width you set is kept. Dragging the top or bottom edge sets the

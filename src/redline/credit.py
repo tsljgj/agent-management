@@ -279,12 +279,84 @@ def carry(new: dict | None, old: dict | None) -> dict | None:
     return {**new, **keep, "fetched_at": old.get("fetched_at") or new.get("fetched_at")}
 
 
+# ---------------------------------------------------------------- the subscription's real end
+
+# The OAuth profile only says when a subscription began, so the console has to guess the renewal.
+# claude.ai's own billing page reads the subscription of the claude.ai org; with the Console session
+# (the same sign-in) the same document may be readable here. Not documented and not seen yet
+# (2026-12): every field is optional, the field names are logged once (never values), and any
+# failure just leaves the estimate in place.
+SUB_TTL = 30 * 60
+_END_KEYS = ("current_period_end", "period_end", "next_charge_date", "next_billing_date", "renews_at",
+             "renewal_date", "billing_period_end", "ends_at", "end_date", "cancel_at", "expires_at")
+_subs: dict[str, tuple[float, str, dict | None]] = {}  # identity_key -> (read at, session id, parsed)
+_sub_logged: set[str] = set()
+
+
+def parse_subscription(doc) -> dict | None:
+    """{"ends_at": ISO, "renews": bool | None} from a subscription document, None if it has no end."""
+    if not isinstance(doc, dict):
+        return None
+    parts = [doc] + [v for k, v in doc.items() if isinstance(v, dict) and k in ("subscription", "billing", "plan")]
+    for part in parts:
+        for k in _END_KEYS:
+            v = part.get(k)
+            d = None
+            if isinstance(v, str) and v:
+                d = parse_iso(v if "T" in v or " " in v else v + "T00:00:00Z")
+            elif _number(v) and v > 0:
+                d = datetime.fromtimestamp(v / 1000 if v > 1e11 else v, timezone.utc)
+            if d is not None:
+                cancel = part.get("cancel_at_period_end")
+                return {"ends_at": d.isoformat(), "field": k,
+                        "renews": (not cancel) if isinstance(cancel, bool) else None}
+    return None
+
+
+def fetch_subscription(identity_key: str | None, now: float | None = None) -> dict | None:
+    """The claude.ai subscription's current period end, when the Console session can read it."""
+    sess = load_session(identity_key)
+    if sess is None or not isinstance(sess.get("claude_org_uuid"), str) or not sess["claude_org_uuid"]:
+        return None
+    now = time.time() if now is None else now
+    sid = token_id(sess["session_key"])
+    hit = _subs.get(identity_key)
+    if hit and hit[1] == sid and now - hit[0] < SUB_TTL:
+        return hit[2]
+    out = None
+    try:
+        doc = request_json("GET", f"{ORGS_URL}/{sess['claude_org_uuid']}/subscription_details",
+                           headers=_headers(sess["session_key"]))
+        out = parse_subscription(doc)
+        if identity_key not in _sub_logged:
+            _sub_logged.add(identity_key)
+            keys = sorted(doc) if isinstance(doc, dict) else type(doc).__name__
+            _log(f"claude subscription fields: {keys}"[:600])
+    except HTTPStatusError as e:
+        if identity_key not in _sub_logged:
+            _sub_logged.add(identity_key)
+            _log(f"claude subscription: HTTP {e.status}")
+    except Exception as e:  # never break the usage poll
+        if identity_key not in _sub_logged:
+            _sub_logged.add(identity_key)
+            _log(f"claude subscription: {type(e).__name__}")
+    _subs[identity_key] = (now, sid, out)
+    return out
+
+
 def attach(u: Usage) -> Usage:
-    """Add the credit to a Claude usage (by the login it was fetched for). Never raises."""
+    """Add the credit (and the real period end, when readable) to a Claude usage. Never raises."""
     if u.provider != "claude":
         return u
     try:
         u.credit = fetch_credit(u.identity_key)
     except Exception:
         u.credit = None
+    if u.plan != "free":
+        try:
+            sub = fetch_subscription(u.identity_key)
+        except Exception:
+            sub = None
+        if sub:
+            u.renews_at, u.renews_kind = sub["ends_at"], "end"
     return u

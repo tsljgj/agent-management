@@ -9,6 +9,7 @@ import pytest
 from redline import cli
 from redline.config import Account, load_accounts
 from redline.providers import claude, codex, fetch_usage
+from redline.models import pct, spent
 
 
 @pytest.fixture(autouse=True)
@@ -68,13 +69,32 @@ def test_claude_parse_usage():
     assert extra == {"extra usage": "12.34 / 50.00 USD"}
 
 
-def test_claude_percent_reads_one_less_but_never_below_zero_and_100_stays_spent():
+def test_claude_percent_reads_one_less_and_100_reads_99_still_usable():
     assert claude.shown_percent(42.0) == 41.0
     assert claude.shown_percent(0.4) == 0.0 and claude.shown_percent(0) == 0.0
-    assert claude.shown_percent(100.0) == 100.0 and claude.shown_percent(99.5) == 98.5
+    assert claude.shown_percent(100.0) == claude.AT_CAP and claude.shown_percent(99.5) == 98.5
+    assert not spent(claude.shown_percent(100.0)) and pct(claude.shown_percent(100.0)) == "99%"
     windows, _ = claude.parse_usage({"five_hour": {"utilization": 100, "resets_at": None},
                                      "limits": [{"percent": 1, "group": "7d", "scope": {"model": {"id": "x"}}}]})
-    assert [(w.name, w.used_percent) for w in windows] == [("5h", 100.0), ("7d x", 0.0)]
+    assert [(w.name, w.used_percent) for w in windows] == [("5h", claude.AT_CAP), ("7d x", 0.0)]
+
+
+def test_claude_reads_every_weekly_window_by_its_key_and_fable_once():
+    doc = {"five_hour": {"utilization": 10, "resets_at": "2026-12-22T03:00:00Z"},
+           "seven_day": {"utilization": 30, "resets_at": "2026-12-25T00:00:00Z"},
+           "seven_day_fable": {"utilization": 51, "resets_at": "2026-12-25T00:00:00Z"},
+           "seven_day_oauth_apps": None, "extra_usage": {"is_enabled": False},
+           "limits": [{"percent": 50, "group": "weekly", "scope": {"model": {"display_name": "Fable"}}}]}
+    windows, _ = claude.parse_usage(doc)
+    assert [(w.name, w.used_percent) for w in windows] == [("5h", 9.0), ("7d", 29.0), ("7d fable", 50.0)]
+    assert windows[0].resets_at is not None
+
+
+def test_claude_reset_credits_show_like_codex_when_the_document_has_them():
+    _, extra = claude.parse_usage({"reset_credits": [{"title": "5h reset", "expires_at": "2026-12-30T00:00:00Z"}]})
+    assert extra["banked_resets"] == {"available": 1, "credits": [{"title": "5h reset", "expires_at": "2026-12-30T00:00:00Z"}]}
+    assert "banked_resets" not in claude.parse_usage({})[1]
+    assert claude.doc_shape({"a": {"b": 1.5}, "c": [{"d": "x"}]}) == {"a": {"b": "float"}, "c": [{"d": "str"}]}
 
 
 def test_codex_parse_usage():
@@ -297,6 +317,13 @@ def test_set_renews(tmp_path, monkeypatch):
         actions.dispatch("renew", {"name": "w", "date": "soon"})
     actions.dispatch("renew", {"name": "claude:w", "date": "-"})
     assert load_accounts()[0].renews == ""
+    actions.dispatch("renew", {"name": "w", "date": "2026-12-28 14:03"})   # to the minute, local time
+    assert load_accounts()[0].renews == "2026-12-28T14:03:00"
+    # a Gemini login is no account: its date is kept in the settings and shows in the details
+    actions.dispatch("renew", {"name": "gemini:me", "date": "2027-01-02"})
+    assert actions.account_details()["gemini:me"]["renews"] == "2027-01-02"
+    actions.dispatch("renew", {"name": "me", "provider": "gemini", "date": "-"})
+    assert "gemini:me" not in actions.account_details()
 
 
 def test_a_changed_subscription_shows_without_waiting_hours(tmp_path, monkeypatch):
