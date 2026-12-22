@@ -426,7 +426,7 @@ async function action(body, quiet) {
     const r = await api("api/action", {method: "POST", body: JSON.stringify(body)});
     log(r.message, r.ok ? "out" : "error");
     if (!quiet || !r.ok) toast(r.message.split("\n").pop(), r.ok ? "" : "bad");
-    if (["add", "add-profile", "remove", "restore", "scan", "bind", "use"].includes(body.action)) setTimeout(() => pull(false), 1200);
+    if (["add", "add-profile", "remove", "restore", "scan", "bind", "use", "gemini-add", "gemini-remove"].includes(body.action)) setTimeout(() => pull(false), 1200);
     if (body.action === "renew" && r.ok) setTimeout(() => pull(false), 150);
     return r.ok;
   } catch (e) { log("failed: " + e.message, "error"); toast("failed: " + e.message, "bad"); return false; }
@@ -491,7 +491,7 @@ function meter(w, label, weekly = null, go = "", gate = false, models = []) {
 const infoOf = u => ((DATA.meta || {}).accounts || {})[`${u.provider}:${u.account}`] || {};
 const identityMismatch = u => infoOf(u).login_mismatch === true;
 const identityMessage = u => `登录账号不符 · 实际：${infoOf(u).email || u.email || "未知"} · 预期：${infoOf(u).expected_email || "未知"}`;
-const extraEntries = u => Object.entries(u.extra || {}).filter(([k, v]) => k !== "banked_resets" && v != null && typeof v !== "object");
+const extraEntries = u => Object.entries(u.extra || {}).filter(([k, v]) => k !== "banked_resets" && v != null && typeof v !== "object");   // objects (dir, models...) are shown their own way
 function bankedResetText(u) {
   const b = (u.extra || {}).banked_resets;
   if (!b || (!Number.isFinite(b.available) && !Number.isFinite(b.applicable) && !bankedResetCredits(u).length)) return "";
@@ -940,7 +940,7 @@ function geminiEmpty() {
   const checks = geminiChecks();
   return `<div class="empty gem">没有找到 Gemini 登录<br>`
     + `<button class="act" data-act="gemini-login">登录 Gemini ›</button>`
-    + `<div class="checks">打开一个终端运行 gemini，在里面选 Login with Google，登录完会自动出现在这里。`
+    + `<div class="checks">打开一个终端运行 gemini，在里面选 Login with Google，登录完会自动出现在这里。之后点右上角 + 可以再加别的 Google 账号。`
     + (checks.length ? `<br>查过的地方：` + checks.map(c => `<br>· ${esc(c)}`).join("") : "") + `</div></div>`;
 }
 function reauthTag(u) {
@@ -976,7 +976,7 @@ function row(u, bestName) {
     .concat(extraEntries(u).filter(([k]) => k !== "credits").map(([k, v]) => `${k} ${v}`));
   const tip = mismatch ? identityMessage(u) : [u.email, u.plan, ...extra, u.stale ? `as of ${new Date(u.fetched_at).toLocaleString()} · ${u.error}` : ""].filter(Boolean).join(" · ");
   const body = u.provider === "gemini" && failed(u)
-    ? `<div class="need"><button data-act="retry">retry ⟳</button><button class="act" data-act="gemini-login" title="打开终端运行 gemini，用 Google 重新登录">登录 ›</button><span title="${esc(u.error)}">${esc(geminiErr(u.error))}</span></div>`
+    ? `<div class="need"><button data-act="retry">retry ⟳</button><button class="act" data-act="gemini-login" data-home="${esc(geminiDir(u).path || "")}" title="打开终端运行 gemini，用 Google 重新登录这个账号">登录 ›</button><span title="${esc(u.error)}">${esc(geminiErr(u.error))}</span></div>`
     : mismatch
     ? `<div class="need identity"><strong>登录账号不符</strong><span>实际：${esc(infoOf(u).email || u.email || "未知")}</span><span>预期：${esc(infoOf(u).expected_email || "未知")}</span><button class="act" data-act="login">重新登录预期账号 ›</button></div>`
     : noClaudeCode(u)
@@ -1025,13 +1025,19 @@ function geminiDetails(u) {
   if (resets.length) rows.push(kvRow("resets", resets.join(" · ")));
   const models = Object.entries(ex.models && typeof ex.models === "object" ? ex.models : {});
   if (models.length) rows.push(kvRow("models", models.map(([m, v]) => `${m} ${v}`).join(" · ")));
+  const dir = geminiDir(u);
+  if (dir.path) rows.push(kvRow("folder", dir.path + (dir.default ? "（Gemini CLI 自己的目录）" : ""), "wrap"));
   if (!u.ok) {
     rows.push(kvRow("error", u.error || "", "red wrap"));   // the whole reason, Google's own words included
     for (const c of geminiChecks()) rows.push(kvRow("checked", c, "wrap"));
-    rows.push(`<div class="wide acts act"><button data-act="gemini-login">登录 Gemini ›</button></div>`);
   }
+  // each account signs in again in its own folder; one added here can be taken off the list (its files stay)
+  rows.push(`<div class="wide acts act"><button data-act="gemini-login" data-home="${esc(dir.path || "")}">登录 / 重新登录 ›</button>`
+    + (dir.path && !dir.default ? `<button class="del" data-act="gemini-remove" data-home="${esc(dir.path)}" data-label="✕ remove">✕ remove</button>` : "")
+    + `</div>`);
   return `<div class="det">${rows.join("")}</div>`;
 }
+const geminiDir = u => { const d = (u.extra || {}).dir; return d && typeof d === "object" ? d : {}; };
 // "used in": the last few projects on one line (● = running now); the rest behind +N
 const USED_IN = 3;
 function usedIn(projects) {
@@ -1201,7 +1207,7 @@ function render() {
     + (drift.length > 1 ? `<button class="nmore" title="show all">${$("#wsNotice").classList.contains("open") ? "▴" : `+${drift.length - 1} ▾`}</button>` : "") : "";
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.tab === TAB));
   $("#wake").classList.toggle("hide", TAB === "plans" || TAB === "gemini");
-  $("#plus").classList.toggle("hide", TAB === "gemini");   // Gemini logins come from the Gemini CLI, not from here
+  $("#plus").title = TAB === "gemini" ? "add a Gemini account (a folder of its own; sign in with Google in the terminal that opens)" : "add account";
   if (TAB === "plans") return renderPlans(us);
   const mine = us.filter(u => u.provider === TAB);
   const waiting = mine.filter(reauth).length;
@@ -1492,7 +1498,8 @@ $("#sortm").onclick = e => {
 };
 document.addEventListener("click", e => { if (!e.target.closest("#sortm")) $("#sortm").classList.remove("on"); });
 setSort(SORT, false);
-$("#plus").onclick = () => $("#sheet").classList.contains("on") ? closeSheet() : openSheet();
+$("#plus").onclick = () => TAB === "gemini" ? action({action: "gemini-add"})
+  : $("#sheet").classList.contains("on") ? closeSheet() : openSheet();
 $("#wake").onclick = () => {
   // from the current DATA, which can be newer than the ⚡ count on screen: may have become empty
   const names = DATA.usages.filter(u => u.provider === TAB && reauth(u)).map(u => u.account);
@@ -1518,7 +1525,15 @@ $("#list").addEventListener("click", e => {
     return;
   }
   const b = e.target.closest("[data-act]");
-  if (b.dataset.act === "gemini-login") return action({action: "gemini-login"});
+  if (b.dataset.act === "gemini-login") return action({action: "gemini-login", home: b.dataset.home || ""});
+  if (b.dataset.act === "gemini-remove") {
+    if (!b.classList.contains("arm")) {   // first click arms, second removes from the list
+      b.classList.add("arm"); b.textContent = "sure?";
+      setTimeout(() => { b.classList.remove("arm"); b.textContent = b.dataset.label || "✕"; }, 3000);
+      return;
+    }
+    return action({action: "gemini-remove", home: b.dataset.home || ""});
+  }
   const card = b.closest(".acct"), name = card ? card.dataset.name : "";
   if (!card) return;
   if (b.dataset.act === "del") {

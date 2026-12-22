@@ -201,3 +201,45 @@ def test_logging_in_opens_the_gemini_cli_or_says_it_is_missing(monkeypatch):
     monkeypatch.setattr(actions, "_spawn_terminal", lambda argv, env, title, exports=None: opened.append(argv))
     assert "Login with Google" in actions.dispatch("gemini-login", {})
     assert opened == [["/usr/bin/gemini"]]
+
+
+def test_adding_an_account_gives_it_a_folder_of_its_own_and_keeps_the_first(tmp_path, monkeypatch):
+    from redline import actions, clis
+    from redline.config import load_settings
+
+    first = _login(tmp_path)
+    opened = []
+    monkeypatch.setattr(clis, "find_cli", lambda name: "/usr/bin/gemini")
+    monkeypatch.setattr(actions, "_spawn_terminal", lambda argv, env, title, exports=None: opened.append((argv, env)))
+    before = (first / "oauth_creds.json").read_text()
+    msg = actions.dispatch("gemini-add", {})
+    assert "Login with Google" in msg
+    homes = [str(h) for h in gemini.homes()]
+    assert homes[0] == str(first) and homes[1].endswith(str(gemini.extra_root().name) + "/2/.gemini".replace("/", __import__("os").sep))
+    assert load_settings()["gemini_homes"] == homes
+    # the terminal runs the CLI with its home pointed at the new folder; the first login is untouched
+    env = opened[0][1]
+    assert env["GEMINI_CLI_HOME"] == str(gemini.homes()[1].parent)
+    assert (first / "oauth_creds.json").read_text() == before
+    assert gemini.env_for(first) == {"GEMINI_CLI_HOME": None}
+    # signed in there: both show, each by its own address
+    second = gemini.homes()[1]
+    (second / "oauth_creds.json").write_text(json.dumps({"access_token": "ya29.b", "refresh_token": "1//b",
+                                                         "expiry_date": int((time.time() + 3600) * 1000)}))
+    (second / "google_accounts.json").write_text(json.dumps({"active": "work@gmail.com"}))
+    monkeypatch.setattr(gemini, "request_json", lambda m, url, **k: LOAD if url == gemini.LOAD_URL else QUOTA)
+    us = gemini.collect()
+    assert [u.account for u in us] == ["me", "work"] and all(u.ok for u in us)
+    assert us[1].extra["dir"] == {"path": str(second), "default": False}
+    # a third gets the next folder; signing in again opens the CLI in that account's own folder
+    actions.dispatch("gemini-add", {})
+    assert str(gemini.homes()[2]).endswith("3" + __import__("os").sep + ".gemini")
+    actions.dispatch("gemini-login", {"home": str(second)})
+    assert opened[-1][1]["GEMINI_CLI_HOME"] == str(second.parent)
+    with pytest.raises(actions.ActionError):
+        actions.dispatch("gemini-login", {"home": "/somewhere/else"})
+    # removing takes it off the list, never the files, and never the CLI's own folder
+    actions.dispatch("gemini-remove", {"home": str(second)})
+    assert str(second) not in [str(h) for h in gemini.homes()] and (second / "oauth_creds.json").exists()
+    with pytest.raises(actions.ActionError):
+        actions.dispatch("gemini-remove", {"home": str(first)})
