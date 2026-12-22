@@ -511,16 +511,69 @@ def _spawn_terminal(argv: list[str], env: dict, title: str, exports: dict | None
             raise ActionError("no terminal emulator found")
 
 
-def gemini_login() -> str:
-    """Gemini logins live in the Gemini CLI: open a terminal running `gemini`, where its own sign-in
-    (Login with Google, in the browser) runs. redline picks the login up on the next sync."""
+def _gemini_terminal(home, title: str) -> None:
     from .clis import cli_env, find_cli
+    from .providers import gemini
 
     exe = find_cli("gemini")
     if exe is None:
         raise ActionError("没找到 gemini 命令（PATH 和常见安装位置都没有）：先运行 npm install -g @google/gemini-cli")
-    _spawn_terminal([exe], cli_env(exe, child_env(None)), "redline: gemini login")
+    _spawn_terminal([exe], cli_env(exe, child_env(gemini.env_for(home))), title, gemini.env_for(home))
+
+
+def _gemini_listed() -> list[str]:
+    from .providers import gemini
+
+    return [str(h) for h in gemini.homes()]
+
+
+def gemini_login(home: str | None = None) -> str:
+    """Gemini logins live in the Gemini CLI: open a terminal running `gemini` for this account's dir,
+    where its own sign-in (Login with Google, in the browser) runs. redline picks the login up on the
+    next sync. Only a dir redline already lists can be named."""
+    from pathlib import Path
+
+    from .providers import gemini
+
+    if home and home not in _gemini_listed():
+        raise ActionError("这个 Gemini 目录不在列表里")
+    target = Path(home) if home else gemini.default_home()
+    _gemini_terminal(target, "redline: gemini login")
     return "opened a terminal running gemini: choose Login with Google there (or type /auth)"
+
+
+@_edits_config
+def gemini_add() -> str:
+    """One more Gemini account: a dir of its own (the existing logins are not touched), added to the
+    list, and a terminal running `gemini` there to sign in with the other Google account."""
+    from .clis import find_cli
+    from .config import save_setting
+    from .providers import gemini
+
+    if find_cli("gemini") is None:  # before anything is created or listed
+        raise ActionError("没找到 gemini 命令（PATH 和常见安装位置都没有）：先运行 npm install -g @google/gemini-cli")
+    home = gemini.new_home()
+    home.mkdir(parents=True, exist_ok=True)
+    listed = _gemini_listed()
+    save_setting("gemini_homes", listed + [str(home)])
+    _gemini_terminal(home, "redline: gemini add")
+    return (f"new Gemini account dir {home}: in the terminal choose Login with Google and pick the other "
+            "Google account; it shows here after the next sync")
+
+
+@_edits_config
+def gemini_remove(home: str) -> str:
+    """Stop showing one Gemini account. Its files stay (the default ~/.gemini is never removed)."""
+    from .config import save_setting
+    from .providers import gemini
+
+    listed = _gemini_listed()
+    if home not in listed:
+        raise ActionError("这个 Gemini 目录不在列表里")
+    if home == str(gemini.default_home()):
+        raise ActionError("Gemini CLI 自己的目录不能移除；退出登录请在 gemini 里运行 /auth")
+    save_setting("gemini_homes", [h for h in listed if h != home])
+    return f"removed {home} from the list (its login files are kept)"
 
 
 def open_terminal(acct: Account, argv: list[str] | None = None, extra_env: dict | None = None) -> str:
@@ -695,7 +748,11 @@ def dispatch(action: str, args: dict) -> str:
         except (RuntimeError, subprocess.TimeoutExpired) as e:
             raise ActionError(str(e)) from None
     if action == "gemini-login":
-        return gemini_login()
+        return gemini_login(args.get("home") or None)
+    if action == "gemini-add":
+        return gemini_add()
+    if action == "gemini-remove":
+        return gemini_remove(str(args.get("home", "")))
     if action == "renew":
         return set_renews(args.get("name", ""), args.get("date", ""), prov)
     if action == "code":

@@ -64,8 +64,7 @@ def homes() -> list[Path]:
         listed = None
     if not isinstance(listed, list) or not listed:
         # the Gemini CLI keeps its dir under GEMINI_CLI_HOME when that is set, else the user's home
-        env_home = os.environ.get("GEMINI_CLI_HOME")
-        listed = [str(Path(env_home) / ".gemini")] if env_home else [DEFAULT_HOME]
+        listed = [str(default_home())]
     out, seen = [], set()
     for p in listed:
         if not isinstance(p, str) or not p.strip():
@@ -75,6 +74,39 @@ def homes() -> list[Path]:
             seen.add(str(path))
             out.append(path)
     return out
+
+
+def default_home() -> Path:
+    """The Gemini CLI's own dir: GEMINI_CLI_HOME/.gemini when that is set, else ~/.gemini."""
+    env_home = os.environ.get("GEMINI_CLI_HOME")
+    return Path(env_home) / ".gemini" if env_home else Path(DEFAULT_HOME).expanduser()
+
+
+def env_for(home: Path) -> dict[str, str | None]:
+    """Env that points the Gemini CLI at this dir. The CLI keeps its login in
+    <GEMINI_CLI_HOME or the user's home>/.gemini/oauth_creds.json, so every other account gets a dir
+    of its own named .gemini, under a GEMINI_CLI_HOME of its own: the CLI never sees two at once."""
+    home = Path(home)
+    if home == Path(DEFAULT_HOME).expanduser():
+        return {"GEMINI_CLI_HOME": None}
+    return {"GEMINI_CLI_HOME": str(home.parent)}
+
+
+def extra_root() -> Path:
+    from ..config import redline_home
+
+    return redline_home() / "gemini"
+
+
+def new_home() -> Path:
+    """A fresh dir for one more Gemini account: ~/.redline/gemini/<n>/.gemini."""
+    n = 2
+    taken = {str(h) for h in homes()}
+    while True:
+        h = extra_root() / str(n) / ".gemini"
+        if str(h) not in taken and not (h / "oauth_creds.json").exists():
+            return h
+        n += 1
 
 
 def logged_in_homes() -> list[Path]:
@@ -379,14 +411,19 @@ def fetch_usage(home: Path, name: str) -> Usage:
         windows, extra = parse_quota(doc)
         if project:
             extra["project"] = project
+        extra["dir"] = {"path": str(home), "default": home == default_home()}
         return Usage(account=name, provider="gemini", ok=True, email=email, plan=plan_of(tier),
                      windows=windows, extra=extra, identity_key=key)
     except ProviderError as e:
         return Usage(account=name, provider="gemini", ok=False, email=email, error=str(e),
-                     identity_key=identity_key(email, home))
+                     identity_key=identity_key(email, home), extra=_dir_extra(home))
     except Exception as e:  # defensive: Gemini must never break the poll
         return Usage(account=name, provider="gemini", ok=False, email=email, error=f"{type(e).__name__}: {e}",
-                     identity_key=identity_key(email, home))
+                     identity_key=identity_key(email, home), extra=_dir_extra(home))
+
+
+def _dir_extra(home: Path) -> dict:
+    return {"dir": {"path": str(home), "default": Path(home) == default_home()}}
 
 
 def collect(taken: set[str] | None = None) -> list[Usage]:

@@ -92,7 +92,8 @@ def test_gemini_tab_rows_and_details(run_console_js):  # noqa: F811
   // its rows: a meter per model family (pro, flash), the tier, no gauge, no login / wake / credit
   setTab("gemini");
   assert.equal(TAB, "gemini");
-  assert.equal(elements["#plus"].classList.contains("hide"), true);
+  assert.equal(elements["#plus"].classList.contains("hide"), false);   // + adds a Gemini account here
+  assert.match(elements["#plus"].title, /add a Gemini account/);
   assert.equal(elements["#wake"].classList.contains("hide"), true);
   const html = elements["#list"].innerHTML;
   assert.match(html, /class="acct gemini/);
@@ -450,5 +451,24 @@ def test_a_subscription_redline_saw_begin_dates_the_renewal_and_wins_over_an_old
   const billed = {...seen, renews_at: iso(local(5)), renews_kind: "billing"};
   assert.equal(renewOf(billed).src, "billing");
   assert.match(renewTag(billed), /5d/);
+})();
+""")
+
+
+def test_every_gemini_account_has_its_own_folder_login_and_remove(run_console_js):  # noqa: F811
+    run_console_js(r"""
+(() => {
+  const gem = (name, dir) => ({account: name, provider: "gemini", ok: true, stale: false, email: name + "@gmail.com",
+    plan: "ai pro", windows: [{name: "pro", used_percent: 10, resets_at: future(6)}], extra: {dir}});
+  DATA = {fetched_at: 1, now: 1, usages: [], meta: {accounts: {}}};
+  const main = details(gem("me", {path: "C:\\Users\\z\\.gemini", default: true}));
+  assert.match(main, /data-act="gemini-login" data-home="C:\\Users\\z\\.gemini"/);
+  assert.doesNotMatch(main, /gemini-remove/);                    // the CLI's own folder stays
+  assert.match(main, /Gemini CLI 自己的目录/);
+  const other = details(gem("work", {path: "C:\\Users\\z\\.redline\\gemini\\2\\.gemini", default: false}));
+  assert.match(other, /data-act="gemini-remove" data-home="C:\\Users\\z\\.redline\\gemini\\2\\.gemini"/);
+  // a failed one signs in again in its own folder
+  const bad = row({...gem("work", {path: "D:\\g2\\.gemini"}), ok: false, windows: [], error: "not logged in"}, null);
+  assert.match(bad, /data-act="gemini-login" data-home="D:\\g2\\.gemini"/);
 })();
 """)
